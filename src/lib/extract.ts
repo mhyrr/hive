@@ -59,9 +59,66 @@ export function parseExtractionJson(raw: string): unknown[] {
     if (sliced) return sliced;
   }
 
-  throw new Error(
+  throw new ExtractionParseError(
     `Could not parse extractor output as JSON array. First 200 chars: ${raw.slice(0, 200)}`,
   );
+}
+
+/** The model answered, but not with a JSON array. */
+export class ExtractionParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ExtractionParseError";
+  }
+}
+
+/** Appended to the user content when the first answer was prose. */
+export const JSON_ONLY_REASK =
+  "\n\n---\nYour previous answer to this prompt was prose, not JSON, and could not be used. " +
+  "Answer again with ONLY the JSON array the system prompt describes: no prose before or " +
+  "after it, no code fences. If nothing qualifies, answer [].";
+
+/**
+ * Call the model and parse a JSON array. If the answer is prose, ask once
+ * more with JSON_ONLY_REASK; a second prose answer throws, which fails only
+ * the calling project (TK-163: cryptics' long historical narrative drew a
+ * prose answer on 2026-11-20 and failed the whole run). The returned
+ * completion sums both calls' tokens and time, so the usage record prices
+ * what was spent.
+ */
+export async function completeJsonArray(
+  caller: ModelCaller,
+  input: Parameters<ModelCaller>[0],
+): Promise<{ response: ModelTextCompletion; parsed: unknown[] }> {
+  const first = await caller(input);
+  try {
+    return { response: first, parsed: parseExtractionJson(first.text) };
+  } catch (err) {
+    if (!(err instanceof ExtractionParseError)) throw err;
+  }
+  const second = await caller({ ...input, userContent: input.userContent + JSON_ONLY_REASK });
+  const response = sumCompletions(first, second);
+  try {
+    return { response, parsed: parseExtractionJson(second.text) };
+  } catch (err) {
+    if (!(err instanceof ExtractionParseError)) throw err;
+    throw new ExtractionParseError(`${err.message} (after one JSON-only re-ask)`);
+  }
+}
+
+function sumCompletions(a: ModelTextCompletion, b: ModelTextCompletion): ModelTextCompletion {
+  const add = (x: number | null | undefined, y: number | null | undefined): number | null =>
+    x == null && y == null ? null : (x ?? 0) + (y ?? 0);
+  return {
+    ...b,
+    inputTokens: add(a.inputTokens, b.inputTokens),
+    outputTokens: add(a.outputTokens, b.outputTokens),
+    totalTokens: add(a.totalTokens, b.totalTokens),
+    durationMs: add(a.durationMs, b.durationMs),
+    cacheReadTokens: (a.cacheReadTokens ?? 0) + (b.cacheReadTokens ?? 0),
+    cacheCreationTokens: (a.cacheCreationTokens ?? 0) + (b.cacheCreationTokens ?? 0),
+    cacheCreation1hTokens: (a.cacheCreation1hTokens ?? 0) + (b.cacheCreation1hTokens ?? 0),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -369,9 +426,8 @@ export async function callProjectExtractor(
   caller: ModelCaller = nightlyCaller("B"),
 ): Promise<ExtractorCallResult<ProjectCandidate>> {
   const { provider, modelId } = nightlyModel("B");
-  const response = await caller({ provider, modelId, systemPrompt, userContent });
+  const { response, parsed } = await completeJsonArray(caller, { provider, modelId, systemPrompt, userContent });
   const raw = response.text;
-  const parsed = parseExtractionJson(raw);
   let rejected = 0;
   const candidates: ProjectCandidate[] = [];
   for (const item of parsed) {
@@ -400,9 +456,8 @@ export async function callReflectionExtractor(
   caller: ModelCaller = nightlyCaller("C"),
 ): Promise<ExtractorCallResult<ReflectionCandidate>> {
   const { provider, modelId } = nightlyModel("C");
-  const response = await caller({ provider, modelId, systemPrompt, userContent });
+  const { response, parsed } = await completeJsonArray(caller, { provider, modelId, systemPrompt, userContent });
   const raw = response.text;
-  const parsed = parseExtractionJson(raw);
   let rejected = 0;
   const candidates: ReflectionCandidate[] = [];
   for (const item of parsed) {

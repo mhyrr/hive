@@ -8,7 +8,7 @@
  * immutable evidence. Most flags do not survive TB — that is the design.
  */
 import { completeClaudeTextBounded, tasteCallTimeoutMs, type ClaudeEffort } from "./claude";
-import { parseExtractionJson, type ModelCaller } from "./extract";
+import { completeJsonArray, type ModelCaller } from "./extract";
 import { nightlyEffort, nightlyModel, nightlyPromptCacheOff } from "./nightly-config";
 import { cacheTokensOf, estimateCost, type CacheTokens } from "./pricing";
 import { segmentWindows, type SegmentOptions } from "./taste-segment";
@@ -317,14 +317,13 @@ export async function callTasteClassifier(
   caller: ModelCaller = defaultClassifyCaller,
 ): Promise<FlagCallResult> {
   const { provider, modelId } = tasteClassifierModel();
-  const completion = await caller({
+  const { response: completion, parsed } = await completeJsonArray(caller, {
     provider,
     modelId,
     systemPrompt: TA_FLAG_SYSTEM_PROMPT,
     userContent: buildFlagUserContent(windows),
   });
   const byId = new Map(windows.map((w) => [w.windowId, w]));
-  const parsed = parseExtractionJson(completion.text);
   const flags: TasteFlag[] = [];
   let rejected = 0;
   for (const item of parsed) {
@@ -352,13 +351,12 @@ export async function callTasteAnalyzer(
   caller: ModelCaller = defaultAnalyzeCaller,
 ): Promise<AnalyzeCallResult> {
   const { provider, modelId } = tasteAnalyzerModel();
-  const completion = await caller({
+  const { response: completion, parsed } = await completeJsonArray(caller, {
     provider,
     modelId,
     systemPrompt: TB_ANALYZE_SYSTEM_PROMPT,
     userContent: buildAnalyzeUserContent(windows),
   });
-  const parsed = parseExtractionJson(completion.text);
   const candidates: TasteCandidate[] = [];
   let rejected = 0;
   for (const item of parsed) {
