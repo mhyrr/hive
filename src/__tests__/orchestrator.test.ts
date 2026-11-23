@@ -983,3 +983,165 @@ describe("runNightly — per-pass models (nightly-config.ts)", () => {
     for (const r of usage.records) expect(r.cost.modelKnown).toBe(true);
   }, SLOW);
 });
+
+// ---------------------------------------------------------------------------
+// RunGuard (TK-163): retry a timed-out step once; stop the run on a usage
+// limit or when timeouts spread across steps; name the stop in plain words.
+// ---------------------------------------------------------------------------
+
+const TIMEOUT = (label: string) => new Error(`claude --print (${label}) timed out after 900000ms`);
+const ON_BATTERY = () => "Now drawing from 'Battery Power'";
+
+/** Wrap a stub: `fail(pass, project, nth)` may throw before the base answers.
+ * nth counts that pass+project's calls from 1. Records every call. */
+function scripted(
+  base: ModelCaller,
+  fail: (pass: string, project: string, nth: number) => Error | null,
+): { caller: ModelCaller; log: string[] } {
+  const log: string[] = [];
+  const seen: Record<string, number> = {};
+  const caller: ModelCaller = async (input) => {
+    const u = input.userContent;
+    const pass = u.startsWith("# Pass B") ? "B"
+      : u.startsWith("# Pass C") ? "C"
+      : u.startsWith("# Pass V — Verify") ? "V"
+      : u.startsWith("# Pass V — Brief") ? "VBRIEF"
+      : "other";
+    const project = u.match(/^Project:\s*(\S+)/m)?.[1] ?? u.match(/project:\s*(\S+)/)?.[1] ?? "-";
+    const key = `${pass}.${project}`;
+    seen[key] = (seen[key] ?? 0) + 1;
+    log.push(key);
+    const err = fail(pass, project, seen[key]!);
+    if (err) throw err;
+    return base(input);
+  };
+  return { caller, log };
+}
+
+const BRIEF_OK = (date: string) =>
+  JSON.stringify({ decisions: [], gaps: [], briefing_markdown: `# HIVE — ${date}\n\n## Headline\nok.` });
+
+describe("runNightly — RunGuard (TK-163)", () => {
+  const date = "2026-03-10";
+
+  test("one project timing out (twice) fails alone; the others, V and F still run", async () => {
+    const paths = await freshHomeWith(["alpha", "bravo"]);
+    await seedActivity(paths, "alpha", date);
+    await seedActivity(paths, "bravo", date);
+    const { caller, log } = scripted(
+      makeStub({ bResponses: { bravo: "[]" }, cResponse: "[]", vResponse: BRIEF_OK(date) }),
+      (pass, project) => (pass === "B" && project === "alpha" ? TIMEOUT("B.alpha") : null),
+    );
+
+    const result = await runNightly({ paths, date, taste: false, caller, powerSource: ON_BATTERY });
+
+    expect(log.filter((k) => k === "B.alpha")).toHaveLength(2); // first try + one retry
+    expect(result.passes.B.find((p) => p.pass === "B.alpha")?.status).toBe("failed");
+    expect(result.passes.B.find((p) => p.pass === "B.bravo")?.status).toBe("complete");
+    expect(result.passes.C.status).toBe("complete");
+    expect(result.passes.V.status).toBe("complete");
+    expect(result.passes.F.status).toBe("complete");
+    expect(result.stopped).toBeNull();
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("Pass B (alpha)");
+  }, SLOW);
+
+  test("a timeout that succeeds on retry is not an error", async () => {
+    const paths = await freshHomeWith(["alpha"]);
+    await seedActivity(paths, "alpha", date);
+    const { caller, log } = scripted(
+      makeStub({ bResponses: { alpha: "[]" }, cResponse: "[]", vResponse: BRIEF_OK(date) }),
+      (pass, project, nth) => (pass === "B" && project === "alpha" && nth === 1 ? TIMEOUT("B.alpha") : null),
+    );
+
+    const result = await runNightly({ paths, date, taste: false, caller, powerSource: ON_BATTERY });
+
+    expect(log.filter((k) => k === "B.alpha")).toHaveLength(2);
+    expect(result.passes.B.find((p) => p.pass === "B.alpha")?.status).toBe("complete");
+    expect(result.errors).toEqual([]);
+    expect(result.stopped).toBeNull();
+  }, SLOW);
+
+  test("timeouts on two different steps stop the run: 'machine asleep on battery', in the summary and the briefing", async () => {
+    const paths = await freshHomeWith(["alpha", "bravo", "charlie"]);
+    for (const p of ["alpha", "bravo", "charlie"]) await seedActivity(paths, p, date);
+    const { caller, log } = scripted(
+      makeStub({ cResponse: "[]", vResponse: BRIEF_OK(date) }),
+      (pass, project) => (pass === "B" ? TIMEOUT(`B.${project}`) : null),
+    );
+
+    const result = await runNightly({ paths, date, taste: false, caller, powerSource: ON_BATTERY });
+
+    // alpha: try + retry. bravo: the second distinct timeout trips the guard
+    // at once. charlie, C and V never call the model.
+    expect(log).toEqual(["B.alpha", "B.alpha", "B.bravo"]);
+    expect(result.stopped?.kind).toBe("stalled");
+    expect(result.stopped?.headline).toBe("stopped: machine asleep on battery");
+    expect(result.passes.B.find((p) => p.pass === "B.charlie")).toMatchObject({
+      status: "skipped",
+      detail: "stopped: machine asleep on battery",
+    });
+    expect(result.passes.C.status).toBe("skipped");
+    expect(result.passes.V.status).toBe("skipped");
+    expect(result.passes.F.detail).toContain("verify did not run");
+    expect(result.errors.some((e) => e.startsWith("stopped: machine asleep on battery"))).toBe(true);
+    const briefing = await Bun.file(join(paths.memoryRunsDir, date, "briefing.md")).text();
+    expect(briefing).toContain("Nightly stopped: machine asleep on battery");
+  }, SLOW);
+
+  test("on AC the same stall reads 'calls stalled'", async () => {
+    const paths = await freshHomeWith(["alpha", "bravo"]);
+    for (const p of ["alpha", "bravo"]) await seedActivity(paths, p, date);
+    const { caller } = scripted(makeStub({}), (pass, project) => (pass === "B" ? TIMEOUT(`B.${project}`) : null));
+
+    const result = await runNightly({
+      paths, date, taste: false, caller, powerSource: () => "Now drawing from 'AC Power'",
+    });
+
+    expect(result.stopped?.headline).toBe("stopped: calls stalled");
+  }, SLOW);
+
+  test("a usage limit stops the run at the first call: 'usage limit reached'", async () => {
+    const paths = await freshHomeWith(["alpha", "bravo"]);
+    for (const p of ["alpha", "bravo"]) await seedActivity(paths, p, date);
+    const { caller, log } = scripted(makeStub({}), () =>
+      new Error("claude --print exited 1: You've hit your weekly limit · resets 2pm (America/New_York) · out of usage credits (api_error_status=429)"),
+    );
+
+    const result = await runNightly({ paths, date, taste: false, caller, powerSource: ON_BATTERY });
+
+    expect(log).toEqual(["B.alpha"]); // no retry, nothing after
+    expect(result.stopped?.kind).toBe("usage-limit");
+    expect(result.stopped?.headline).toBe("stopped: usage limit reached");
+    expect(result.stopped?.detail).toContain("weekly limit");
+    expect(result.passes.B.find((p) => p.pass === "B.bravo")?.status).toBe("skipped");
+    expect(result.passes.V.status).toBe("skipped");
+  }, SLOW);
+
+  test("a V shard that times out once is retried alone", async () => {
+    const paths = await freshHomeWith(["alpha"]);
+    await seedActivity(paths, "alpha", date);
+    const { caller, log } = scripted(
+      makeStub({
+        bResponses: {
+          alpha: JSON.stringify([
+            { type: "fact", content: "Alpha ships on Fridays", tags: ["release"], provenance: "topRanked[0]" },
+          ]),
+        },
+        vShardResponses: {
+          alpha: JSON.stringify({ decisions: [{ candidate_id: "B.alpha[0]", action: "accept" }], gaps: [] }),
+        },
+        cResponse: "[]",
+        vResponse: BRIEF_OK(date),
+      }),
+      (pass, _project, nth) => (pass === "V" && nth === 1 ? TIMEOUT("V.alpha") : null),
+    );
+
+    const result = await runNightly({ paths, date, taste: false, caller, powerSource: ON_BATTERY });
+
+    expect(log.filter((k) => k.startsWith("V.")).length).toBe(2);
+    expect(log.filter((k) => k.startsWith("VBRIEF")).length).toBe(1);
+    expect(result.passes.V.status).toBe("complete");
+    expect(result.stopped).toBeNull();
+  }, SLOW);
+});

@@ -917,6 +917,10 @@ export interface RunVerifierOptions {
   scope?: "full" | "neighbors";
   retire?: boolean;
   shadow?: boolean;
+  /** Wraps each call (one per shard, then the brief) so a timed-out shard is
+   * retried alone instead of rerunning the whole pass. The orchestrator passes
+   * RunGuard.step; the default runs the call as is. */
+  step?: <T>(label: string, fn: () => Promise<T>) => Promise<T>;
 }
 
 export interface RunVerifierResult {
@@ -1215,6 +1219,7 @@ export async function runVerifier(opts: RunVerifierOptions): Promise<RunVerifier
     retirements: RetireDecision[];
     promptTokens: number;
   }> = [];
+  const step = opts.step ?? (<T>(_label: string, fn: () => Promise<T>) => fn());
   for (const block of bundle.perProject) {
     if (!blockHasCandidates(block)) continue;
     const scoped = scope === "neighbors" ? scopeCanon(block.canon, blockQueries(block)) : undefined;
@@ -1224,11 +1229,14 @@ export async function runVerifier(opts: RunVerifierOptions): Promise<RunVerifier
       block,
       scoped ? { scope: scoped } : {},
     );
-    const shard = await callVerifier(shardSystem, userContent, opts.caller, {
-      label: `V.${block.projectId}`,
-      requireBriefing: false,
-      expectedIds: blockCandidateIds(block),
-    });
+    const label = `V.${block.projectId}`;
+    const shard = await step(label, () =>
+      callVerifier(shardSystem, userContent, opts.caller, {
+        label,
+        requireBriefing: false,
+        expectedIds: blockCandidateIds(block),
+      }),
+    );
     decisions.push(...shard.output.decisions);
     gaps.push(...shard.output.gaps);
     digest.push(...digestShardDecisions(block, shard.output.decisions));
@@ -1258,12 +1266,14 @@ export async function runVerifier(opts: RunVerifierOptions): Promise<RunVerifier
     shardGaps: gaps,
     principlesText: bundle.principlesText,
   });
-  const brief = await callVerifier(briefSystem, briefUser, opts.caller, {
-    pass: "VBRIEF",
-    label: "V.brief",
-    requireBriefing: true,
-    expectedIds: bundle.cCandidates.map((_, i) => `C[${i}]`),
-  });
+  const brief = await step("V.brief", () =>
+    callVerifier(briefSystem, briefUser, opts.caller, {
+      pass: "VBRIEF",
+      label: "V.brief",
+      requireBriefing: true,
+      expectedIds: bundle.cCandidates.map((_, i) => `C[${i}]`),
+    }),
+  );
   usages.push(brief.usage);
   gaps.push(...brief.output.gaps);
 

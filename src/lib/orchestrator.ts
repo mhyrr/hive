@@ -48,7 +48,8 @@ import {
   type TasteConsolidateResult,
 } from "./taste-consolidate";
 import { appendUsageRecord, buildUsageRecord } from "./pricing";
-import { tasteEveryNights } from "./nightly-config";
+import { nightlyModel, tasteEveryNights } from "./nightly-config";
+import { isRunStopped, RunGuard, type RunStop } from "./run-guard";
 import {
   catchUpDates,
   decideTasteGate,
@@ -98,6 +99,9 @@ export interface NightlyResult {
   artifactsDir: string;
   briefingPath: string | null;
   errors: string[];
+  /** Set when the RunGuard stopped the run's model calls (usage limit, or
+   * timeouts spreading across steps). Later steps report "skipped". */
+  stopped: RunStop | null;
   // Counts for the final summary line
   candidateCounts: {
     bByProject: Record<string, number>;
@@ -212,7 +216,14 @@ export interface RunNightlyOptions {
   force?: boolean;
   /** Injectable transcript reader (testing seam). Defaults to the real loader. */
   transcriptLoader?: typeof loadTranscripts;
+  /** Power-source reader for the guard's stop message (testing seam). */
+  powerSource?: () => string | null;
   onProgress?: (event: ProgressEvent) => void;
+}
+
+/** The report for a step the guard refused to start. */
+function stoppedReport(pass: string, err: { stop: RunStop }): PassReport {
+  return { pass, status: "skipped", detail: err.stop.headline };
 }
 
 export async function runNightly(options: RunNightlyOptions): Promise<NightlyResult> {
@@ -248,6 +259,7 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
     artifactsDir: join(paths.memoryRunsDir, date),
     briefingPath: null,
     errors: [],
+    stopped: null,
     candidateCounts: { bByProject: {}, c: 0 },
     decisionCounts: { accept: 0, supersede: 0, merge: 0, reject: 0 },
   };
@@ -335,6 +347,9 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
   // Set when B or C produces new output in this invocation, so V can't be
   // resumed from decisions made on older inputs.
   let factInputsChanged = false;
+  // Retry a timed-out step once; stop the run's model calls on a usage limit
+  // or when timeouts spread across steps (run-guard.ts).
+  const guard = new RunGuard({ powerSource: options.powerSource });
 
   // ---- Pass B (per project with signal) -------------------------------------
   const targets = factApplied ? [] : condition.projects.filter(projectHasSignal);
@@ -357,7 +372,7 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
   emit({
     type: "pass-start",
     pass: "B",
-    detail: `${targets.length} project${targets.length === 1 ? "" : "s"} with signal — Opus calls in series`,
+    detail: `${targets.length} project${targets.length === 1 ? "" : "s"} with signal — ${nightlyModel("B").modelId} calls in series`,
   });
   // Serial, NOT parallel: concurrent `claude --print` subprocesses contend on
   // OAuth/Keychain access in the detached launchd context and stall past
@@ -383,11 +398,17 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
       bReports.push(r);
       continue;
     }
+    if (guard.stop) {
+      const r = stoppedReport(`B.${projectId}`, { stop: guard.stop });
+      emit({ type: "pass-skipped", report: r });
+      bReports.push(r);
+      continue;
+    }
     emit({ type: "pass-start", pass: `B.${projectId}` });
     factInputsChanged = true;
     try {
       const { value, durationMs } = await timed(() =>
-        runProjectExtractor({ paths, projectId, date, caller }),
+        guard.step(`B.${projectId}`, () => runProjectExtractor({ paths, projectId, date, caller })),
       );
       manifest.B[projectId] = new Date().toISOString();
       await persist();
@@ -423,11 +444,14 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
       detail: `resumed — ${result.candidateCounts.c} reflection(s) from ${manifest.C}`,
     };
     emit({ type: "pass-skipped", report: result.passes.C });
+  } else if (guard.stop) {
+    result.passes.C = stoppedReport("C", { stop: guard.stop });
+    emit({ type: "pass-skipped", report: result.passes.C });
   } else try {
     emit({ type: "pass-start", pass: "C", detail: "cross-project reflections" });
     factInputsChanged = true;
     const { value, durationMs } = await timed(() =>
-      runReflectionExtractor({ paths, date, caller }),
+      guard.step("C", () => runReflectionExtractor({ paths, date, caller })),
     );
     manifest.C = new Date().toISOString();
     await persist();
@@ -469,6 +493,9 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
     };
     emit({ type: "pass-skipped", report: result.passes.V });
     verifyOK = true;
+  } else if (guard.stop) {
+    result.passes.V = stoppedReport("V", { stop: guard.stop });
+    emit({ type: "pass-skipped", report: result.passes.V });
   } else try {
     emit({
       type: "pass-start",
@@ -476,7 +503,7 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
       detail: "one call per project with candidates, then the brief",
     });
     const { value, durationMs } = await timed(() =>
-      runVerifier({ paths, date, caller }),
+      runVerifier({ paths, date, caller, step: (label, fn) => guard.step(label, fn) }),
     );
     manifest.V = new Date().toISOString();
     await persist();
@@ -496,10 +523,17 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
     emit({ type: "pass-complete", report: result.passes.V });
     verifyOK = true;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    result.passes.V = { pass: "V", status: "failed", error: msg };
-    emit({ type: "pass-failed", report: result.passes.V });
-    result.errors.push(`Pass V: ${msg}`);
+    if (isRunStopped(err)) {
+      // The guard refused a shard. The step that stopped the run reported
+      // its own error; this pass just did not run.
+      result.passes.V = stoppedReport("V", err);
+      emit({ type: "pass-skipped", report: result.passes.V });
+    } else {
+      const msg = err instanceof Error ? err.message : String(err);
+      result.passes.V = { pass: "V", status: "failed", error: msg };
+      emit({ type: "pass-failed", report: result.passes.V });
+      result.errors.push(`Pass V: ${msg}`);
+    }
   }
 
   // The dashboard rebuild is deferred until after the taste track (below) so
@@ -509,15 +543,16 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
 
   // ---- Pass F (apply) — skipped on dry-run --------------------------------
   if (!verifyOK) {
+    const why = result.passes.V.status === "skipped" ? "verify did not run" : "verify failed";
     result.passes.F = {
       pass: "F",
       status: "skipped",
-      detail: "verify failed; nothing to apply",
+      detail: `${why}; nothing to apply`,
     };
     result.passes.dashboard = {
       pass: "dashboard",
       status: "skipped",
-      detail: "verify failed; nothing to render",
+      detail: `${why}; nothing to render`,
     };
   } else if (dryRun) {
     result.passes.F = { pass: "F", status: "skipped", detail: "dry-run" };
@@ -662,6 +697,7 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
       manifest: dryRun ? null : manifest,
       resume: resumeOn,
       persist,
+      guard,
     });
   }
 
@@ -684,9 +720,36 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
     }
   }
 
+  result.stopped = guard.stop;
+  if (guard.stop) {
+    result.errors.push(`${guard.stop.headline} — ${guard.stop.detail}`);
+    await noteStopInBriefing(runDir, result.briefingPath, guard.stop, date);
+  }
+
   result.finishedAt = new Date().toISOString();
   result.totalDurationMs = nowMs() - startMs;
   return result;
+}
+
+/** Say in the briefing why the run stopped, so a stopped night never reads as
+ * a quiet one. Appends to the run copy and the landed copy when they exist. If
+ * V never wrote a briefing, writes the run copy with the stop alone; the next
+ * V run clears it as a stale artifact. */
+async function noteStopInBriefing(
+  runDir: string,
+  landedPath: string | null,
+  stop: RunStop,
+  date: string,
+): Promise<void> {
+  const note = `\n\n## Nightly ${stop.headline}\n- ${stop.detail}\n`;
+  const runCopy = join(runDir, "briefing.md");
+  if (!existsSync(runCopy)) {
+    await mkdir(runDir, { recursive: true });
+    await writeFile(runCopy, `# HIVE — ${date}${note}`);
+  } else {
+    await appendFile(runCopy, note);
+  }
+  if (landedPath && landedPath !== runCopy && existsSync(landedPath)) await appendFile(landedPath, note);
 }
 
 // ---------------------------------------------------------------------------
@@ -718,10 +781,11 @@ interface TasteTrackArgs {
   /** Skip projects the manifest records as finished for this date. */
   resume: boolean;
   persist: () => Promise<void>;
+  guard: RunGuard;
 }
 
 async function runTasteTrack(args: TasteTrackArgs): Promise<void> {
-  const { paths, date, dryRun, condition, caller, emit, result, transcriptLoader, gate, manifest } = args;
+  const { paths, date, dryRun, condition, caller, emit, result, transcriptLoader, gate, manifest, guard } = args;
   const runDir = join(paths.memoryRunsDir, date);
   // Anchor the transcript window to the run date, matching condition's window
   // (so a retroactive `--date` covers the named day, not the wall clock).
@@ -746,6 +810,13 @@ async function runTasteTrack(args: TasteTrackArgs): Promise<void> {
       emit({ type: "pass-skipped", report: r });
       continue;
     }
+    if (guard.stop) {
+      const r = stoppedReport(`TA.${projectId}`, { stop: guard.stop });
+      result.passes.TA.push(r);
+      emit({ type: "pass-skipped", report: r });
+      anyFailed = true; // the track did not finish; the cadence stays due
+      continue;
+    }
     // Back to the last run that analyzed this project, so nothing between
     // taste runs is lost and nothing is analyzed twice.
     const days = projectCatchUpDays(paths, date, projectId, gate);
@@ -766,7 +837,9 @@ async function runTasteTrack(args: TasteTrackArgs): Promise<void> {
     let extract: Awaited<ReturnType<typeof runProjectTasteExtract>>;
     try {
       const loaded = await transcriptLoader({ project: projectId, hoursWindow, now });
-      const { value, durationMs } = await timed(() => runProjectTasteExtract(loaded, { caller }));
+      const { value, durationMs } = await timed(() =>
+        guard.step(`TA.${projectId}`, () => runProjectTasteExtract(loaded, { caller })),
+      );
       extract = value;
       await mkdir(runDir, { recursive: true });
       await Bun.write(flagsPath, JSON.stringify(value.flags, null, 2));
@@ -837,10 +910,17 @@ async function runTasteTrack(args: TasteTrackArgs): Promise<void> {
       }
     }
 
+    if (guard.stop) {
+      result.passes.TC.push(stoppedReport(`TC.${projectId}`, { stop: guard.stop }));
+      anyFailed = true;
+      continue;
+    }
     emit({ type: "pass-start", pass: `TC.${projectId}` });
     try {
       const { value: tc, durationMs } = await timed(() =>
-        runTasteConsolidate(extract.candidates, { paths, projectId, now: date, caller, replayCorpus }),
+        guard.step(`TC.${projectId}`, () =>
+          runTasteConsolidate(extract.candidates, { paths, projectId, now: date, caller, replayCorpus }),
+        ),
       );
       tcResults.push(tc);
       await markDone(tc);
