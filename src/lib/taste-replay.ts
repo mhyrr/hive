@@ -19,7 +19,7 @@
  * stays in holding (we do NOT fail open and promote on no evidence), and the
  * inconclusive verdict is logged so it's visible.
  */
-import { completeClaudeText, defaultCallTimeoutMs } from "./claude";
+import { completeClaudeTextBounded, tasteCallTimeoutMs } from "./claude";
 import { parseExtractionJson, type ModelCaller } from "./extract";
 import { nightlyEffort, nightlyModel, nightlyPromptCacheOff } from "./nightly-config";
 import { cacheTokensOf, estimateCost, type CacheTokens } from "./pricing";
@@ -295,24 +295,17 @@ function balancedSample(corpus: ReplayCorpus, sample: number): ReplayWindow[] {
   return [...pos.slice(0, takePos), ...neg.slice(0, takeNeg)];
 }
 
-const CALL_TIMEOUT_MS = Number(process.env.HIVE_TASTE_CALL_TIMEOUT_MS) || defaultCallTimeoutMs();
-
-const defaultReplayCaller: ModelCaller = async (input) => {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), CALL_TIMEOUT_MS);
-  try {
-    return await completeClaudeText({
+const defaultReplayCaller: ModelCaller = (input) =>
+  completeClaudeTextBounded(
+    {
       modelId: input.modelId,
       systemPrompt: input.systemPrompt,
       userContent: input.userContent,
-      signal: ctrl.signal,
       effort: nightlyEffort("TR"),
       promptCacheOff: nightlyPromptCacheOff(),
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-};
+    },
+    tasteCallTimeoutMs(),
+  );
 
 function inconclusive(rules: TasteCandidate[], corpus: ReplayCorpus | null): ReplayResult {
   const byKey = new Map<string, ReplayRuleResult>();

@@ -49,6 +49,57 @@ function resolveClaudeBin(): string {
   return "claude";
 }
 
+/** What went wrong with a `claude --print` call, for callers that decide
+ * whether to retry, skip, or stop the run (orchestrator RunGuard).
+ *   timeout      — the in-process deadline fired (withDeadline)
+ *   usage-limit  — the subscription quota is spent; every later call fails too
+ *   exit         — the CLI exited non-zero for another reason
+ *   envelope     — exit 0 but an error, non-JSON or empty envelope */
+export type ClaudeCallErrorKind = "timeout" | "usage-limit" | "exit" | "envelope";
+
+export class ClaudeCallError extends Error {
+  constructor(
+    message: string,
+    readonly kind: ClaudeCallErrorKind,
+  ) {
+    super(message);
+    this.name = "ClaudeCallError";
+  }
+}
+
+// The CLI's text when the subscription quota is spent, observed 2026-11-21:
+// "You've hit your weekly limit · resets 2pm (America/New_York) · out of usage
+// credits" (apiError usage_limit_reached, HTTP 429). Match the family, not the
+// exact wording: weekly, session and 5-hour limits share the shape.
+const USAGE_LIMIT_RE = /hit your [\w -]*limit|usage limit|out of usage credits|usage_limit_reached/i;
+
+/** The kind of a failed call. Injected test callers and older code throw plain
+ * Errors, so a timeout is also recognised by withDeadline's message. */
+export function callErrorKind(err: unknown): ClaudeCallErrorKind | null {
+  if (err instanceof ClaudeCallError) return err.kind;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/ timed out after \d+ms/.test(msg)) return "timeout";
+  if (USAGE_LIMIT_RE.test(msg)) return "usage-limit";
+  return null;
+}
+
+/** Read an envelope from stdout when there is one. A failed call still prints
+ * its JSON envelope, and `result` carries the reason — the only place the
+ * usage-limit message appears. */
+function parseEnvelope(stdout: string): ClaudeJsonEnvelope | null {
+  try {
+    const v = JSON.parse(stdout) as unknown;
+    return v && typeof v === "object" ? (v as ClaudeJsonEnvelope) : null;
+  } catch {
+    // intentional: not JSON — the caller reports raw stdout instead
+    return null;
+  }
+}
+
+function envelopeErrorKind(envelope: ClaudeJsonEnvelope): ClaudeCallErrorKind | null {
+  return USAGE_LIMIT_RE.test(envelope.result ?? "") ? "usage-limit" : null;
+}
+
 interface SpawnResult {
   stdout: string;
   stderr: string;
@@ -124,7 +175,9 @@ function spawnClaude(
  *
  * 15 minutes (TK-135): Fable-class models at higher effort legitimately run
  * many minutes on a synthesis pass — a 6-minute bound false-kills real work.
- * Stall damage stays bounded by the whole-pipeline cap in nightly.sh. */
+ * nightly.sh's whole-pipeline cap needs a GNU timeout binary that macOS does
+ * not ship, so stall damage is bounded by the orchestrator's RunGuard: it
+ * stops the run's model calls once timeouts look environmental (TK-163). */
 export function nightlyCallTimeoutMs(): number {
   const raw = Number(process.env.HIVE_NIGHTLY_CALL_TIMEOUT_MS);
   return Number.isFinite(raw) && raw > 0 ? raw : defaultCallTimeoutMs();
@@ -135,6 +188,14 @@ export function nightlyCallTimeoutMs(): number {
  * the 15-minute `claude --print` bound would cancel healthy batches. */
 export function defaultCallTimeoutMs(): number {
   return nightlyTransport() === "batch" ? 3 * 3_600_000 : 900_000;
+}
+
+/** Deadline for a taste-track call (TA/TB/TC/TR). Override with
+ * HIVE_TASTE_CALL_TIMEOUT_MS; otherwise the transport's default (3h in batch
+ * mode, 15 minutes for `claude --print`). */
+export function tasteCallTimeoutMs(): number {
+  const raw = Number(process.env.HIVE_TASTE_CALL_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : defaultCallTimeoutMs();
 }
 
 /** Race `run` against a deadline. On timeout: abort the signal (so a spawned
@@ -154,7 +215,7 @@ export async function withDeadline<T>(
       // Reject FIRST so the deadline's own error wins the race, THEN abort as
       // cleanup. Aborting first lets `run`'s abort-triggered rejection (which
       // can settle synchronously) beat the timeout message to the race.
-      reject(new Error(`${label} timed out after ${ms}ms`));
+      reject(new ClaudeCallError(`${label} timed out after ${ms}ms`, "timeout"));
       ctrl.abort();
     }, ms);
   });
@@ -179,6 +240,7 @@ export function completeClaudeTextBounded(
     userContent: string;
     effort?: ClaudeEffort;
     promptCacheOff?: boolean;
+    disableThinking?: boolean;
   },
   timeoutMs: number = nightlyCallTimeoutMs(),
 ): Promise<ClaudeTextCompletion> {
@@ -189,6 +251,7 @@ export function completeClaudeTextBounded(
       userContent: input.userContent,
       effort: input.effort,
       promptCacheOff: input.promptCacheOff,
+      disableThinking: input.disableThinking,
       signal,
     }),
   );
@@ -268,25 +331,36 @@ export async function completeClaudeText(input: {
     input.promptCacheOff ? { DISABLE_PROMPT_CACHING: "1" } : {},
   );
 
+  const envelope = parseEnvelope(stdout);
+
   if (exitCode !== 0) {
-    throw new Error(
+    // A failed call still prints its envelope, and `result` names the reason.
+    // The first 400 chars of raw stdout are the usage block, which hid a
+    // two-day quota outage behind "exited 1" (TK-163).
+    if (envelope?.result) {
+      throw new ClaudeCallError(
+        `claude --print exited ${exitCode}: ${envelope.result.slice(0, 300)} ` +
+          `(api_error_status=${envelope.api_error_status ?? "n/a"})`,
+        envelopeErrorKind(envelope) ?? "exit",
+      );
+    }
+    throw new ClaudeCallError(
       `claude --print exited ${exitCode}.\nstderr: ${stderr.slice(0, 400)}\nstdout: ${stdout.slice(0, 400)}`,
+      USAGE_LIMIT_RE.test(stderr) ? "usage-limit" : "exit",
     );
   }
 
-  let envelope: ClaudeJsonEnvelope;
-  try {
-    envelope = JSON.parse(stdout) as ClaudeJsonEnvelope;
-  } catch {
-    // intentional: JSON parse failure → rethrow with context for debugging
-    throw new Error(
+  if (!envelope) {
+    throw new ClaudeCallError(
       `claude --print output was not JSON. First 400 chars: ${stdout.slice(0, 400)}`,
+      "envelope",
     );
   }
 
   if (envelope.is_error || envelope.subtype !== "success") {
-    throw new Error(
+    throw new ClaudeCallError(
       `claude --print returned error envelope (subtype=${envelope.subtype}, api_error_status=${envelope.api_error_status ?? "n/a"}). result: ${envelope.result?.slice(0, 200) ?? "(none)"}`,
+      envelopeErrorKind(envelope) ?? "envelope",
     );
   }
 
@@ -299,9 +373,10 @@ export async function completeClaudeText(input: {
   // genuinely quiet day. Fail loudly instead; a declined call is not an empty one.
   const text = envelope.result ?? "";
   if (text.trim() === "") {
-    throw new Error(
+    throw new ClaudeCallError(
       `claude --print returned an empty result (model=${input.modelId}, subtype=${envelope.subtype}). ` +
         `Treat as a declined or dropped completion, not an empty extraction.`,
+      "envelope",
     );
   }
   // `input_tokens` is only the uncached slice of the prompt. The CLI's prompt
