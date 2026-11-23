@@ -515,6 +515,25 @@ in that run is named in the log rather than retried. V re-runs whenever B or
 C produced new output in the retry. Taste resumes per project. `--force`
 re-runs everything; dry-runs neither read nor write the manifest.
 
+**Run guard (TK-163).** `src/lib/run-guard.ts` wraps each step: one
+project's B, C, each V shard and the brief, one project's TA/TB and TC, and
+each watch call. A step that times out is retried once; if it times out
+again, it fails alone and the rest of the run goes on. Two different steps
+timing out with no success between them is the environment, not the
+input, so the guard stops the run's model calls. It reports `stopped: machine
+asleep on battery` when `pmset` reports battery, or `stopped: calls stalled`
+otherwise. A usage limit (`You've hit your weekly limit`) stops the run at the
+first call: `stopped: usage limit reached`. The stop is printed in the run
+summary and appended to the briefing, and skipped steps stay out of
+`resume.json`, so the next firing picks them up. The summary also lists the
+passes that succeeded and failed, and says whether canon was applied.
+
+Diagnosing a failed night: uniform 900s timeouts across passes are the
+machine (check the `power:` line in nightly.log and `pmset -g log` for
+"DarkWake from Deep Idle"). Instant zero-token failures are the account or
+the context window. The error now carries the CLI's own `result` text. A
+failure in one project only is the content.
+
 ## Taste Lifecycle
 
 Taste units live in category stores: `~/.hive/memory/taste/` for general
