@@ -37,6 +37,7 @@ import {
 } from "../lib/pi-wire";
 import { resolveProjectFromCwd } from "../lib/project";
 import { getTastePaths } from "../lib/taste";
+import { findMissingTemplates } from "../lib/templates";
 
 type Status = "pass" | "warn" | "fail";
 type Check = { status: Status; label: string; detail?: string };
@@ -455,6 +456,12 @@ function checkIdentity(): Check[] {
   }
 
   return checks;
+}
+
+function checkTemplates(): Check[] {
+  const missing = findMissingTemplates();
+  if (missing.length === 0) return [{ status: "pass", label: "every required template is built in" }];
+  return missing.map((message): Check => ({ status: "fail", label: message }));
 }
 
 async function checkStaleClaudeMd(): Promise<Check[]> {
@@ -959,8 +966,12 @@ export async function doctorCommand(args: string[]): Promise<void> {
 
   console.log("hive doctor\n");
 
+  const templates = checkTemplates();
+  const templatesComplete = templates.every((check) => check.status === "pass");
+
   const groups: { heading: string; checks: Check[] }[] = [
     { heading: "Core", checks: checkCore() },
+    { heading: "Templates", checks: templates },
     { heading: "Identity", checks: checkIdentity() },
     { heading: "Taste", checks: checkTaste() },
     { heading: "MCP", checks: checkMcp() },
@@ -971,10 +982,12 @@ export async function doctorCommand(args: string[]): Promise<void> {
     { heading: "Scheduler", checks: checkScheduler() },
     {
       heading: "Install drift",
-      checks: checkInstallDrift({
-        scripts: join(getHivePaths().home, "scripts"),
-        launchd: join(process.env.HOME || "", "Library", "LaunchAgents"),
-      }),
+      checks: templatesComplete
+        ? checkInstallDrift({
+            scripts: join(getHivePaths().home, "scripts"),
+            launchd: join(process.env.HOME || "", "Library", "LaunchAgents"),
+          })
+        : [],
     },
     { heading: "Memory schema", checks: await checkMemorySchema() },
     { heading: "Registered CLAUDE.md", checks: await checkStaleClaudeMd() },

@@ -52,6 +52,11 @@ nightly.sh's whole-run cap must be raised to match.
   next run). Then `launchctl kickstart -k gui/$(id -u)/com.hive.dashboard` — the
   dashboard is long-lived and keeps serving the old binary's code until restarted.
   `~/.local/bin/hive-mcp` symlinks to the repo's `hive-mcp`.
+- Templates: the binaries carry `templates/` inside them, and runtime code reads
+  it only through `src/lib/templates.ts` (never `import.meta.dir`). After you
+  add, rename or delete a template, or edit one, rebuild the binaries. After an
+  add, rename or delete, also run `bun run scripts/gen-templates.ts` and commit
+  `src/lib/templates.generated.ts`. `templates.test.ts` fails if you don't.
 - Run CLI directly (no build): `bun run src/cli.ts <command>`
 - Test MCP server: `echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0.0"}}}' | bun src/mcp-server.ts`
 

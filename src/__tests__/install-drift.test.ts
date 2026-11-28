@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { checkInstallDrift, diffLines, INSTALLED_TEMPLATES } from "../lib/install-drift";
+import { checkInstallDrift, diffLines, installedTemplates } from "../lib/install-drift";
 
 const templatesRoot = join(import.meta.dir, "..", "..", "templates");
 
@@ -29,7 +29,7 @@ describe("install drift", () => {
 
   test("embeds every file in templates/scripts and templates/launchd", () => {
     for (const dir of ["scripts", "launchd"] as const) {
-      const embedded = INSTALLED_TEMPLATES.filter((t) => t.dir === dir);
+      const embedded = installedTemplates().filter((t) => t.dir === dir);
       expect(embedded.map((t) => t.name).sort()).toEqual(readdirSync(join(templatesRoot, dir)).sort());
       for (const t of embedded) {
         expect(t.content).toBe(readFileSync(join(templatesRoot, dir, t.name), "utf-8"));

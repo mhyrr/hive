@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { UsageError } from "./errors";
 import { resolveHiveHome } from "./paths";
 import { parseFrontmatter } from "./frontmatter";
+import { listTemplateDirs, listTemplates, readTemplate } from "./templates";
 
 export type StackPaths = {
   stacksRoot: string;
@@ -26,20 +27,8 @@ export function getStackPaths(): StackPaths {
   };
 }
 
-/** Resolve templates/stacks/ relative to this module. */
-export function resolveTemplatesStacksDir(): string {
-  return join(dirname(import.meta.dir), "..", "templates", "stacks");
-}
-
 export async function listCannedStacks(): Promise<string[]> {
-  const dir = resolveTemplatesStacksDir();
-  if (!existsSync(dir)) return [];
-  const entries = await readdir(dir, { withFileTypes: true });
-
-  return entries
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-    .map((entry) => entry.name)
-    .sort();
+  return listTemplateDirs("stacks");
 }
 
 export type InstallResult = {
@@ -53,14 +42,17 @@ export async function installStack(
   name: string,
   opts: { force?: boolean } = {},
 ): Promise<InstallResult> {
-  const source = join(resolveTemplatesStacksDir(), name);
-  if (!existsSync(source)) {
-    const available = await listCannedStacks();
-    const hint = available.length > 0
-      ? ` Available templates: ${available.join(", ")}.`
-      : " No canned stacks available in this HIVE build.";
-    throw new UsageError(`No template for stack '${name}'.${hint}`);
+  const available = await listCannedStacks();
+  if (!available.includes(name)) {
+    throw new UsageError(`No template for stack '${name}'. Available templates: ${available.join(", ")}.`);
   }
+
+  // Read every file before touching the target: --force must not delete an
+  // installed stack and then fail to replace it.
+  const files = listTemplates(`stacks/${name}`).map((path) => ({
+    path,
+    content: readTemplate(`stacks/${name}/${path}`),
+  }));
 
   const target = stackSourceDir(name);
   const existed = existsSync(target);
@@ -75,10 +67,13 @@ export async function installStack(
     await rm(target, { recursive: true, force: true });
   }
 
-  await mkdir(getStackPaths().stacksRoot, { recursive: true });
-  await cp(source, target, { recursive: true });
+  for (const file of files) {
+    const dest = join(target, file.path);
+    await mkdir(dirname(dest), { recursive: true });
+    await writeFile(dest, file.content);
+  }
 
-  return { stack: name, source, target, overwrote: existed };
+  return { stack: name, source: `templates/stacks/${name} (built into hive)`, target, overwrote: existed };
 }
 
 export function stackSourceDir(stack: string): string {
