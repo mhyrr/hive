@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, readdir, rename } from "node:fs/promises";
+import { chmod, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { execSync } from "node:child_process";
 
@@ -8,17 +8,14 @@ import { wireCursor } from "../lib/cursor-wire";
 import { assembleIdentity } from "../lib/identity";
 import { ensureDirectory, ensureHiveScaffold } from "../lib/paths";
 import { wirePi } from "../lib/pi-wire";
+import { listTemplateDirs, listTemplates, readTemplate } from "../lib/templates";
 
 type SettingsHookEntry = { hooks?: Array<{ type?: string; command?: string }> };
 type SettingsShape = { hooks?: Record<string, SettingsHookEntry[]> };
 
-async function readTemplate(templatePath: string): Promise<string> {
-  return Bun.file(join(dirname(import.meta.dir), "..", "templates", templatePath)).text();
-}
-
 async function writeIfMissing(path: string, templatePath: string, replacements?: Record<string, string>): Promise<boolean> {
   if (existsSync(path)) return false;
-  let content = await readTemplate(templatePath);
+  let content = readTemplate(templatePath);
   if (replacements) {
     for (const [key, value] of Object.entries(replacements)) {
       content = content.replaceAll(`{{${key}}}`, value);
@@ -49,15 +46,12 @@ function prompt(question: string): string {
 async function installTemplateDir(templateSubdir: string, destDir: string, executable = false): Promise<number> {
   await ensureDirectory(destDir);
 
-  const templatesDir = join(dirname(import.meta.dir), "..", "templates", templateSubdir);
-  const entries = await readdir(templatesDir).catch(() => []);
   let installed = 0;
 
-  for (const entry of entries) {
+  for (const entry of listTemplates(templateSubdir)) {
     const dest = join(destDir, entry);
     if (!existsSync(dest)) {
-      const content = await Bun.file(join(templatesDir, entry)).text();
-      await Bun.write(dest, content);
+      await Bun.write(dest, readTemplate(`${templateSubdir}/${entry}`));
       if (executable) await chmod(dest, 0o755);
       installed++;
     }
@@ -66,34 +60,21 @@ async function installTemplateDir(templateSubdir: string, destDir: string, execu
   return installed;
 }
 
-// Skills may carry subdirectories (references/, scripts/), so install by
-// recursive copy rather than a flat file loop.
-async function copyDirRecursive(srcDir: string, destDir: string): Promise<void> {
-  await ensureDirectory(destDir);
-  const entries = await readdir(srcDir, { withFileTypes: true });
-  for (const entry of entries) {
-    const src = join(srcDir, entry.name);
-    const dest = join(destDir, entry.name);
-    if (entry.isDirectory()) {
-      await copyDirRecursive(src, dest);
-    } else {
-      await Bun.write(dest, await Bun.file(src).text());
-    }
-  }
-}
-
+// A skill installs whole, subdirectories included, and only when its directory
+// is absent.
 async function installSkillDirs(destDir: string): Promise<number> {
   await ensureDirectory(destDir);
-  const templatesDir = join(dirname(import.meta.dir), "..", "templates", "skills");
-  const entries = await readdir(templatesDir, { withFileTypes: true }).catch(() => []);
   let installed = 0;
 
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const destSkillDir = join(destDir, entry.name);
+  for (const skill of listTemplateDirs("skills")) {
+    const destSkillDir = join(destDir, skill);
     if (existsSync(destSkillDir)) continue;
 
-    await copyDirRecursive(join(templatesDir, entry.name), destSkillDir);
+    for (const file of listTemplates(`skills/${skill}`)) {
+      const dest = join(destSkillDir, file);
+      await ensureDirectory(dirname(dest));
+      await Bun.write(dest, readTemplate(`skills/${skill}/${file}`));
+    }
     installed++;
   }
 
@@ -162,9 +143,10 @@ function installLaunchAgent(plistName: string): boolean {
 
   if (existsSync(dest)) return false;
 
+  // Outside the try: a missing template must stop init, not read as a failed load.
+  const content = readTemplate(`launchd/${plistName}`);
+
   try {
-    const templatesDir = join(dirname(import.meta.dir), "..", "templates", "launchd");
-    const content = require("fs").readFileSync(join(templatesDir, plistName), "utf-8");
     require("fs").mkdirSync(launchAgentsDir, { recursive: true });
     require("fs").writeFileSync(dest, content);
     execSync(`launchctl load ${dest}`, { encoding: "utf-8" });

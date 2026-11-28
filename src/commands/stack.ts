@@ -35,11 +35,6 @@ async function runList(): Promise<void> {
   const installedSet = new Set(installed);
   const notInstalled = canned.filter((name) => !installedSet.has(name));
 
-  if (installed.length === 0 && canned.length === 0) {
-    console.log("No stacks available. (This HIVE build ships no canned templates.)");
-    return;
-  }
-
   if (installed.length > 0) {
     console.log("Installed:");
     for (const stack of installed) {

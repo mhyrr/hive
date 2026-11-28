@@ -3,22 +3,13 @@
  * the templates they came from (TK-167). `hive init` never overwrites an
  * installed file, so a hand edit and a newer template both persist unnoticed.
  *
- * The templates are text imports because a compiled binary cannot read
- * `templates/` at runtime (`import.meta.dir` is `/$bunfs/root` there). The
- * check therefore compares against the templates this binary was built with.
- * `install-drift.test.ts` fails when a file in those two template directories
- * is missing from this list.
+ * The check compares against the templates this binary was built with (see
+ * `templates.ts`).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import dashboardPlist from "../../templates/launchd/com.hive.dashboard.plist" with { type: "text" };
-import nightlyPlist from "../../templates/launchd/com.hive.nightly.plist" with { type: "text" };
-import syncPlist from "../../templates/launchd/com.hive.sync.plist" with { type: "text" };
-import tasteReviewPlist from "../../templates/launchd/com.hive.taste-review.plist" with { type: "text" };
-import syncScript from "../../templates/scripts/hive-sync.sh" with { type: "text" };
-import nightlyScript from "../../templates/scripts/nightly.sh" with { type: "text" };
-import tasteReviewScript from "../../templates/scripts/taste-review.sh" with { type: "text" };
+import { listTemplates, readTemplate } from "./templates";
 
 export type InstalledTemplate = {
   dir: "scripts" | "launchd";
@@ -26,19 +17,11 @@ export type InstalledTemplate = {
   content: string;
 };
 
-// Bun types a `.sh`/`.plist` import by its default loader; `type: "text"`
-// makes the value a string.
-const text = (value: unknown): string => value as string;
-
-export const INSTALLED_TEMPLATES: InstalledTemplate[] = [
-  { dir: "scripts", name: "hive-sync.sh", content: text(syncScript) },
-  { dir: "scripts", name: "nightly.sh", content: text(nightlyScript) },
-  { dir: "scripts", name: "taste-review.sh", content: text(tasteReviewScript) },
-  { dir: "launchd", name: "com.hive.dashboard.plist", content: text(dashboardPlist) },
-  { dir: "launchd", name: "com.hive.nightly.plist", content: text(nightlyPlist) },
-  { dir: "launchd", name: "com.hive.sync.plist", content: text(syncPlist) },
-  { dir: "launchd", name: "com.hive.taste-review.plist", content: text(tasteReviewPlist) },
-];
+export function installedTemplates(): InstalledTemplate[] {
+  return (["scripts", "launchd"] as const).flatMap((dir) =>
+    listTemplates(dir).map((name) => ({ dir, name, content: readTemplate(`${dir}/${name}`) })),
+  );
+}
 
 export type DiffLine = { side: "installed" | "template"; line: number; text: string };
 
@@ -104,7 +87,7 @@ export function checkInstallDrift(dirs: { scripts: string; launchd: string }): D
   const checks: DriftCheck[] = [];
   let compared = 0;
 
-  for (const template of INSTALLED_TEMPLATES) {
+  for (const template of installedTemplates()) {
     const path = join(dirs[template.dir], template.name);
     if (!existsSync(path)) continue;
 
