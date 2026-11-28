@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 
 const repoRoot = join(import.meta.dir, "..", "..");
 const templatesRoot = join(repoRoot, "templates");
@@ -164,6 +164,32 @@ describe("compiled binary templates", () => {
     expect(compiled!.files).toEqual(tree(join(templatesRoot, "stacks", "elixir")));
     expect(compiled!.list).toContain("elixir  (8 skills, not synced) [canned]");
     expect(compiled!.list).toContain("hive stack install typescript");
+  }, SLOW);
+
+  test("--bare points claude at the installed MCP server", () => {
+    const box = sandbox("bare");
+    const captured = join(box.home, "captured-mcp.json");
+    writeStub(
+      "claude",
+      'while [ $# -gt 0 ]; do if [ "$1" = "--mcp-config" ]; then /usr/bin/tee "$CAPTURE" < "$2" >/dev/null; fi; shift; done',
+    );
+    const env = { ANTHROPIC_API_KEY: "not-a-key", CAPTURE: captured };
+
+    const without = run([binary, "--bare", "hi"], box, env);
+    expect(without.status).not.toBe(0);
+    expect(without.stderr).toContain("no HIVE MCP server at");
+
+    const mcpBin = join(box.home, ".local", "bin", "hive-mcp");
+    mkdirSync(dirname(mcpBin), { recursive: true });
+    writeFileSync(mcpBin, "");
+    const withServer = run([binary, "--bare", "hi"], box, env);
+    expect(withServer.status).toBe(0);
+    expect(JSON.parse(readFileSync(captured, "utf-8")).mcpServers.hive).toEqual({
+      type: "stdio",
+      command: mcpBin,
+      args: [],
+    });
+    rmSync(join(stubs, "claude"));
   }, SLOW);
 
   test("a build with a missing manifest entry fails and names the file", () => {

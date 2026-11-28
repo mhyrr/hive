@@ -175,21 +175,24 @@ async function cleanupPiIdentityExtensionTempDir(dir: string): Promise<void> {
   }
 }
 
+/** A source checkout runs its own MCP server. A compiled binary has no source
+ * on disk, so it uses the installed one that `hive init` registers. */
+function bareMcpServer(): { type: "stdio"; command: string; args: string[] } {
+  const source = join(import.meta.dir, "mcp-server.ts");
+  if (existsSync(source)) return { type: "stdio", command: "bun", args: [source] };
+
+  const installed = join(process.env.HOME || "", ".local", "bin", "hive-mcp");
+  if (existsSync(installed)) return { type: "stdio", command: installed, args: [] };
+
+  throw new UsageError(`hive --bare: no HIVE MCP server at ${installed}. Run ./install.sh from the hive repo.`);
+}
+
 async function writeBareMcpConfigTempFile(): Promise<{ path: string; dir: string }> {
   // In --bare mode Claude Code skips MCP auto-discovery from ~/.claude.json.
   // Re-register HIVE MCP (and only HIVE MCP) via --mcp-config so HIVE tools
-  // remain reachable. Path matches the canonical registration in init.ts.
+  // remain reachable.
+  const config = { mcpServers: { hive: bareMcpServer() } };
   const dir = await mkdtemp(join(tmpdir(), `hive-bare-mcp-${process.pid}-`));
-  const repoRoot = join(import.meta.dir, "..");
-  const config = {
-    mcpServers: {
-      hive: {
-        type: "stdio",
-        command: "bun",
-        args: [join(repoRoot, "src", "mcp-server.ts")],
-      },
-    },
-  };
   const path = join(dir, "mcp.json");
   await writeFile(path, JSON.stringify(config, null, 2), "utf-8");
   return { path, dir };
