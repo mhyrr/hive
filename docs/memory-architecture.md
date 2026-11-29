@@ -516,13 +516,14 @@ C produced new output in the retry. Taste resumes per project. `--force`
 re-runs everything; dry-runs neither read nor write the manifest.
 
 **Run guard (TK-163).** `src/lib/run-guard.ts` wraps each step: one
-project's B, C, each V shard and the brief, one project's TA/TB and TC, and
-each watch call. A step that times out is retried once; if it times out
+project's B, C, each V shard and the brief, and one project's TA/TB and TC.
+On battery, one timeout stops the run's model calls at once, with no retry:
+`stopped: machine on battery / asleep`. Every battery timeout on record was
+the laptop asleep, and a retry would ride the same sleep for another full
+deadline. On AC, a step that times out is retried once. If it times out
 again, it fails alone and the rest of the run goes on. Two different steps
-timing out with no success between them is the environment, not the
-input, so the guard stops the run's model calls. It reports `stopped: machine
-asleep on battery` when `pmset` reports battery, or `stopped: calls stalled`
-otherwise. A usage limit (`You've hit your weekly limit`) stops the run at the
+timing out with no success between them is the environment, not the input,
+so the guard stops with `stopped: calls stalled`. A usage limit (`You've hit your weekly limit`) stops the run at the
 first call: `stopped: usage limit reached`. The stop is printed in the run
 summary and appended to the briefing, and skipped steps stay out of
 `resume.json`, so the next firing picks them up. The summary also lists the
