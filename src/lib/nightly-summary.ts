@@ -6,7 +6,7 @@
 import type { NightlyResult, PassReport } from "./orchestrator";
 
 const SINGLE = ["A", "C", "V", "F", "P", "dashboard"] as const;
-const PER_PROJECT = ["B", "TA", "TB", "TC", "W"] as const;
+const PER_PROJECT = ["B", "TA", "TB", "TC"] as const;
 
 function tally(reports: PassReport[]): { ok: number; failed: string[]; ran: number } {
   const ran = reports.filter((r) => r.status !== "skipped");

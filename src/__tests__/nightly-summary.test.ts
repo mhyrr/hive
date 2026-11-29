@@ -33,7 +33,6 @@ function result(over: Partial<NightlyResult["passes"]>, rest: Partial<NightlyRes
       TA: [],
       TB: [],
       TC: [],
-      W: [],
       ...over,
     },
     ...rest,
@@ -46,18 +45,18 @@ describe("formatNightlySummary", () => {
     const lines = formatNightlySummary(
       result({
         B: [ok("B.cryptics"), bad("B.comb"), bad("B.contentdash"), bad("B.hive"), ok("B.instadash")],
-        W: [ok("W.hive"), bad("W.arete"), ok("W.comb")],
+        TA: [ok("TA.hive"), bad("TA.cryptics"), ok("TA.comb")],
       }),
     );
     expect(lines).toEqual([
-      "Succeeded: A, C, V, F, P, dashboard, B (2 of 5), W (2 of 3)",
-      "Failed: B.comb, B.contentdash, B.hive, W.arete",
+      "Succeeded: A, C, V, F, P, dashboard, B (2 of 5), TA (2 of 3)",
+      "Failed: B.comb, B.contentdash, B.hive, TA.cryptics",
       "Canon: applied (+28 ~1 ⊕7 ✗24)",
     ]);
   });
 
   test("a stopped run names the stop and says canon was not applied", () => {
-    const stop = "stopped: machine asleep on battery";
+    const stop = "stopped: machine on battery / asleep";
     const lines = formatNightlySummary(
       result(
         {
@@ -67,7 +66,6 @@ describe("formatNightlySummary", () => {
           F: skip("F", "verify did not run; nothing to apply"),
           P: skip("P", "apply failed"),
           dashboard: skip("dashboard", "verify did not run"),
-          W: [skip("W", stop)],
         },
         { stopped: { kind: "stalled", headline: stop, detail: "Calls timed out on B.contentdash, B.hive.", at: "" } },
       ),
@@ -76,7 +74,7 @@ describe("formatNightlySummary", () => {
       "Succeeded: A, B (1 of 3)",
       "Failed: B.contentdash, B.hive",
       "Canon: not applied (verify did not run; nothing to apply)",
-      "Stopped: machine asleep on battery — Calls timed out on B.contentdash, B.hive.",
+      "Stopped: machine on battery / asleep — Calls timed out on B.contentdash, B.hive.",
     ]);
   });
 

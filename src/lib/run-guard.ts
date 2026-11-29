@@ -3,10 +3,12 @@
 // Every call is already deadline-bound (claude.ts withDeadline). The guard
 // decides what a failure means for the rest of the run:
 //
-//   timeout, once      retry that step once. A single slow call is a blip.
+//   timeout, on AC     retry that step once. A single slow call is a blip.
+//   timeout, battery   stop at once. On battery macOS sleeps between
+//                      maintenance wakes, and every battery timeout on record
+//                      was that sleep (Aug 10-12, Nov 20, Nov 23, Nov 27).
 //   timeout, spreading two different steps time out with no success between
-//                      them. That is the environment, not the input: the laptop
-//                      asleep on battery (Aug 10-12, Nov 20, Nov 23) or a CLI or
+//                      them. That is the environment, not the input: a CLI or
 //                      network stall. Stop the run's model calls.
 //   usage-limit        the subscription quota is spent, so every later call
 //                      fails in a second (Nov 21-22: six firings, ~26 failed
@@ -51,6 +53,10 @@ export function readPowerSource(): string | null {
     // intentional: power source is context for the stop message, never required
     return null;
   }
+}
+
+function onBattery(power: string | null): boolean {
+  return !!power && /battery/i.test(power);
 }
 
 export interface RunGuardOptions {
@@ -100,8 +106,14 @@ export class RunGuard {
         }
         if (kind !== "timeout") throw err;
         this.timedOut.add(label);
-        if (this.timedOut.size >= 2) {
-          this.trip(this.stallStop());
+        // On battery a timeout is the machine asleep, not the input: every
+        // battery-power timeout on record (11-20, 11-23, 11-27) was sleep, and
+        // 11-27's V timed out with only the brief to write. A retry would ride
+        // the same sleep for another full deadline, so stop at once. That
+        // also names the stop when the timed-out step is the last one left.
+        const power = this.powerSource();
+        if (onBattery(power) || this.timedOut.size >= 2) {
+          this.trip(this.stallStop(power));
           throw err;
         }
         if (!retry || attempt >= 2) throw err;
@@ -115,17 +127,16 @@ export class RunGuard {
     this.stop = { ...stop, at: new Date().toISOString() };
   }
 
-  private stallStop(): Omit<RunStop, "at"> {
+  private stallStop(power: string | null): Omit<RunStop, "at"> {
     const steps = [...this.timedOut].join(", ");
-    const power = this.powerSource();
-    if (power && /battery/i.test(power)) {
+    if (onBattery(power)) {
       return {
         kind: "stalled",
-        headline: "stopped: machine asleep on battery",
+        headline: "stopped: machine on battery / asleep",
         detail:
-          `Calls timed out on ${steps} with no success between, and the machine is on battery ` +
-          `(${power}). macOS sleeps on battery between maintenance wakes; caffeinate holds the ` +
-          `machine awake only on AC. The next firing resumes.`,
+          `${steps} timed out while the machine was on battery (${power}). macOS sleeps on ` +
+          `battery between maintenance wakes, and caffeinate holds the machine awake only on AC, ` +
+          `so calls ride the sleep into their deadline. The next firing resumes; plug in for the run.`,
       };
     }
     return {
