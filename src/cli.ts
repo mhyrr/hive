@@ -22,6 +22,7 @@ import { stackCommand } from "./commands/stack";
 import { ticketCommand, ticketsCommand } from "./commands/ticket";
 import { UsageError } from "./lib/errors";
 import { resolveHarness, type ClaudeMode, type Harness } from "./lib/harness";
+import { buildAgyLaunchArgs, findAgyBin, writeAgyIdentityRules } from "./lib/agy-wire";
 import { writeCodexAgentsMd } from "./lib/codex-wire";
 import { approveCursorHiveMcp, buildCursorLaunchArgs, findCursorBin } from "./lib/cursor-wire";
 import { getIdentityName, assembleIdentity } from "./lib/identity";
@@ -99,9 +100,11 @@ Alt harness:
   hive -3 [prompt]          Route through Pi CLI (Pi owns provider/model selection)
   hive -x [prompt]           Route through Codex CLI (ChatGPT subscription)
   hive -a [prompt]           Route through Cursor CLI (Cursor subscription)
+  hive -g [prompt]           Route through Antigravity CLI (agy owns model selection)
   HIVE_HARNESS=pi hive       Same as -3, via env
   HIVE_HARNESS=codex hive    Same as -x, via env (use --claude to override)
   HIVE_HARNESS=cursor hive   Same as -a, via env (use --claude to override)
+  HIVE_HARNESS=agy hive      Same as -g, via env (use --claude to override)
 
 Persona (swappable register/voice, interactive only):
   hive --persona <name>      Load ~/.hive/personas/<name>.md (default: dry)
@@ -329,6 +332,42 @@ async function launchCursor(args: string[], persona?: string): Promise<void> {
   process.exit(result.exitCode ?? 0);
 }
 
+function findAgy(): string {
+  const agy = findAgyBin();
+  if (agy) return agy;
+  throw new Error("Could not find agy. Install it (brew install --cask antigravity-cli) or set HIVE_AGY_BIN.");
+}
+
+async function launchAgy(args: string[], persona?: string): Promise<void> {
+  const agy = findAgy();
+
+  // agy loads ~/.gemini/config/rules/*.md natively. Refresh HIVE's identity
+  // rules from the current cwd before spawning, as Codex does with AGENTS.md,
+  // so project memory and stack context match this repo.
+  const identity = await assembleIdentity({ harness: "agy", includePersona: true, persona });
+  try {
+    await writeAgyIdentityRules(identity);
+  } catch (err) {
+    console.error(`hive: could not refresh agy identity rules (${err instanceof Error ? err.message : String(err)})`);
+  }
+
+  const result = Bun.spawnSync([
+    agy,
+    "--add-dir", join(process.env.HOME || "", ".hive"),
+    ...buildAgyLaunchArgs(args),
+  ], {
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+    env: {
+      ...process.env,
+      HIVE_PERSONA: persona ?? process.env.HIVE_PERSONA,
+    },
+  });
+
+  process.exit(result.exitCode ?? 0);
+}
+
 async function launchPi(args: string[], persona?: string): Promise<void> {
   const pi = findPi();
   const extension = await writePiIdentityExtensionTempFile(persona);
@@ -373,6 +412,13 @@ async function launchAgent(harness: Harness, claudeMode: ClaudeMode, args: strin
       console.error("hive: --owned/--bare only apply to Claude Code; ignored for Cursor.");
     }
     await launchCursor(args, persona);
+    return;
+  }
+  if (harness === "agy") {
+    if (claudeMode !== "append") {
+      console.error("hive: --owned/--bare only apply to Claude Code; ignored for agy.");
+    }
+    await launchAgy(args, persona);
     return;
   }
   await launchClaude(claudeMode, args, persona);

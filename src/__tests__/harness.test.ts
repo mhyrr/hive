@@ -55,6 +55,23 @@ describe("resolveHarness", () => {
     expect(r.remainingArgs).toEqual(["inspect the auth flow"]);
   });
 
+  test("-g selects agy", () => {
+    const r = resolveHarness(["-g", "--model", "gemini-4-hydrogen-high", "fix it"]);
+    expect(r.harness).toBe("agy");
+    expect(r.remainingArgs).toEqual(["--model", "gemini-4-hydrogen-high", "fix it"]);
+  });
+
+  test("--agy and --antigravity select agy", () => {
+    expect(resolveHarness(["--agy"]).harness).toBe("agy");
+    expect(resolveHarness(["--antigravity"]).harness).toBe("agy");
+  });
+
+  test("HIVE_HARNESS=agy selects agy; --claude overrides it", () => {
+    process.env.HIVE_HARNESS = "agy";
+    expect(resolveHarness([]).harness).toBe("agy");
+    expect(resolveHarness(["--claude"]).harness).toBe("claude-code");
+  });
+
   test("--cursor selects cursor", () => {
     const r = resolveHarness(["--cursor", "inspect the auth flow"]);
     expect(r.harness).toBe("cursor");

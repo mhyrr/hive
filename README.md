@@ -1,6 +1,6 @@
 # <img src="img/logo.svg" alt="" width="32" height="32"> Hive
 
-HIVE gives Claude Code, Codex, Pi, and Cursor CLI the same identity, project
+HIVE gives Claude Code, Codex, Pi, Cursor CLI, and Antigravity CLI the same identity, project
 memory, ticket queue, and nightly reflection.
 
 | Command | Coding CLI |
@@ -9,6 +9,7 @@ memory, ticket queue, and nightly reflection.
 | `hive -x` | Codex |
 | `hive -3` | Pi |
 | `hive -a` | Cursor CLI |
+| `hive -g` | Antigravity CLI (`agy`) |
 
 The AI agent ecosystem has claws, hippos, and filing cabinets. Most systems
 bring a database or a local embedding server. HIVE takes their best ideas but
@@ -21,11 +22,12 @@ the context that must survive the session.
 
 ## What HIVE Adds
 
-### One wrapper for four CLIs
+### One wrapper for five CLIs
 
 Each command launches its CLI with HIVE identity, project memory, and MCP access.
 HIVE uses a SessionStart hook for Claude Code, `~/.codex/AGENTS.md` for Codex, a
-generated `-e` extension for Pi, and the initial positional prompt for Cursor.
+generated `-e` extension for Pi, the initial positional prompt for Cursor, and
+always-on rules in `~/.gemini/config/rules/` for Antigravity.
 See [Interactive Harnesses](#interactive-harnesses) for the routing matrix.
 
 ### Project memory
@@ -145,6 +147,7 @@ and how it works with you. HIVE carries those files across projects and CLIs.
 Claude Code loads them through a user-level SessionStart hook. Codex loads them
 through `~/.codex/AGENTS.md`, which `hive -x` and its SessionStart hook refresh.
 Pi uses a generated extension. Cursor uses the initial positional prompt.
+Antigravity loads them from always-on rule files that `hive -g` refreshes.
 
 [OpenClaw](https://openclaw.ai/) inspired this identity model.
 
@@ -224,7 +227,7 @@ hive
 ```
 
 `hive` launches Claude Code with HIVE identity. Use `hive -x` for Codex,
-`hive -3` for Pi, or `hive -a` for Cursor CLI. After `hive init`, direct
+`hive -3` for Pi, `hive -a` for Cursor CLI, or `hive -g` for Antigravity CLI. After `hive init`, direct
 `claude` sessions also receive HIVE identity through the Claude Code
 SessionStart hook.
 
@@ -239,9 +242,11 @@ Harness flags apply only when `hive` launches an agent session. Commands such as
 | `hive -x "<prompt>"` / `hive --codex "<prompt>"` | Codex CLI | `~/.codex/AGENTS.md`, refreshed before launch and by `~/.hive/codex-load-identity.sh` |
 | `hive -3 "<prompt>"` / `hive --pi "<prompt>"` | Pi CLI | Runtime-generated `-e` identity extension; Pi owns provider/model selection |
 | `hive -a "<prompt>"` / `hive --cursor "<prompt>"` | Cursor CLI | Canonical identity prepended to the positional initial prompt; bare interactive consumes a synthetic first turn |
+| `hive -g "<prompt>"` / `hive --agy "<prompt>"` | Antigravity CLI | `~/.gemini/config/rules/hive-identity-NN.md` (always-on, split under agy's 24 KB per-rule cap), refreshed before launch; agy owns model selection |
 | `HIVE_HARNESS=codex hive "<prompt>"` | Codex CLI | Same as `-x`; override with `--claude` or `--claude-code` |
 | `HIVE_HARNESS=pi hive "<prompt>"` | Pi CLI | Same as `-3`; override with `--claude` or `--claude-code` |
 | `HIVE_HARNESS=cursor hive "<prompt>"` | Cursor CLI | Same as `-a`; override with `--claude` or `--claude-code` |
+| `HIVE_HARNESS=agy hive "<prompt>"` | Antigravity CLI | Same as `-g`; override with `--claude` or `--claude-code` |
 
 `-3` / Pi is an opt-in research lane while the subscription-OAuth policy
 question remains open. Claude Code stays the default.
@@ -300,7 +305,7 @@ Edit `~/.hive/config.md` to set up the council:
 ## Add Hive to an Existing Project
 
 Run `hive init` once to connect each installed harness: Claude Code, Codex, Pi,
-and Cursor CLI. Then register a project to enable its memory and tickets:
+Cursor CLI, and Antigravity CLI. Then register a project to enable its memory and tickets:
 
 ```bash
 hive project add yourproject ~/work/yourproject
