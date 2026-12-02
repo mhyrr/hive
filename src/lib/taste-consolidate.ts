@@ -41,7 +41,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
-import { completeClaudeText, defaultCallTimeoutMs } from "./claude";
+import { completeClaudeTextBounded, tasteCallTimeoutMs } from "./claude";
 import { parseExtractionJson, type ModelCaller } from "./extract";
 import { nightlyEffort, nightlyModel, nightlyPromptCacheOff } from "./nightly-config";
 import { appendCandidate, type CandidateInput } from "./memory";
@@ -804,23 +804,17 @@ export function mergeConsolidateResults(
   return merged;
 }
 
-const defaultConsolidateCaller: ModelCaller = async (input) => {
-  const ctrl = new AbortController();
-  const timeoutMs = Number(process.env.HIVE_TASTE_CALL_TIMEOUT_MS) || defaultCallTimeoutMs();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    return await completeClaudeText({
+const defaultConsolidateCaller: ModelCaller = (input) =>
+  completeClaudeTextBounded(
+    {
       modelId: input.modelId,
       systemPrompt: input.systemPrompt,
       userContent: input.userContent,
-      signal: ctrl.signal,
       effort: nightlyEffort("TC"),
       promptCacheOff: nightlyPromptCacheOff(),
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-};
+    },
+    tasteCallTimeoutMs(),
+  );
 
 // ---------------------------------------------------------------------------
 // Artifact writers — taste-decisions.{json,md} (design §8 output, §14)

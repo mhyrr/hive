@@ -7,8 +7,8 @@
  * the survivors fully and emits typed taste candidates carrying reasoning +
  * immutable evidence. Most flags do not survive TB — that is the design.
  */
-import { completeClaudeText, defaultCallTimeoutMs, type ClaudeEffort } from "./claude";
-import { parseExtractionJson, type ModelCaller } from "./extract";
+import { completeClaudeTextBounded, tasteCallTimeoutMs, type ClaudeEffort } from "./claude";
+import { completeJsonArray, type ModelCaller } from "./extract";
 import { nightlyEffort, nightlyModel, nightlyPromptCacheOff } from "./nightly-config";
 import { cacheTokensOf, estimateCost, type CacheTokens } from "./pricing";
 import { segmentWindows, type SegmentOptions } from "./taste-segment";
@@ -35,25 +35,21 @@ export const tasteAnalyzerModel = () => nightlyModel("TB");
 
 // Bound each model call so a stuck `claude --print` surfaces as a per-session
 // error (caught by runTasteExtract's isolation) instead of hanging the run.
-const CALL_TIMEOUT_MS = Number(process.env.HIVE_TASTE_CALL_TIMEOUT_MS) || defaultCallTimeoutMs();
-
+// withDeadline (inside completeClaudeTextBounded) rejects with a timeout error.
+// A bare AbortController only killed the child, which then surfaced as
+// "claude --print exited 143" and read like an outside SIGTERM (TK-163).
 function boundedCaller(options: () => { disableThinking?: boolean; effort?: ClaudeEffort }): ModelCaller {
-  return async (input) => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), CALL_TIMEOUT_MS);
-    try {
-      return await completeClaudeText({
+  return (input) =>
+    completeClaudeTextBounded(
+      {
         modelId: input.modelId,
         systemPrompt: input.systemPrompt,
         userContent: input.userContent,
-        signal: ctrl.signal,
         promptCacheOff: nightlyPromptCacheOff(),
         ...options(),
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+      },
+      tasteCallTimeoutMs(),
+    );
 }
 
 // TA is the Haiku classifier: thinking off keeps it fast (Sonnet 5.5 and Opus
@@ -321,14 +317,13 @@ export async function callTasteClassifier(
   caller: ModelCaller = defaultClassifyCaller,
 ): Promise<FlagCallResult> {
   const { provider, modelId } = tasteClassifierModel();
-  const completion = await caller({
+  const { response: completion, parsed } = await completeJsonArray(caller, {
     provider,
     modelId,
     systemPrompt: TA_FLAG_SYSTEM_PROMPT,
     userContent: buildFlagUserContent(windows),
   });
   const byId = new Map(windows.map((w) => [w.windowId, w]));
-  const parsed = parseExtractionJson(completion.text);
   const flags: TasteFlag[] = [];
   let rejected = 0;
   for (const item of parsed) {
@@ -356,13 +351,12 @@ export async function callTasteAnalyzer(
   caller: ModelCaller = defaultAnalyzeCaller,
 ): Promise<AnalyzeCallResult> {
   const { provider, modelId } = tasteAnalyzerModel();
-  const completion = await caller({
+  const { response: completion, parsed } = await completeJsonArray(caller, {
     provider,
     modelId,
     systemPrompt: TB_ANALYZE_SYSTEM_PROMPT,
     userContent: buildAnalyzeUserContent(windows),
   });
-  const parsed = parseExtractionJson(completion.text);
   const candidates: TasteCandidate[] = [];
   let rejected = 0;
   for (const item of parsed) {

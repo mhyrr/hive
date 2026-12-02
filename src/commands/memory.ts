@@ -24,6 +24,7 @@ import { runVerifier } from "../lib/verify";
 import { formatInputTokens, formatRunCostLine, formatUsd, loadUsageSummary } from "../lib/pricing";
 import { applyDecisions } from "../lib/apply";
 import { runNightly, type PassReport } from "../lib/orchestrator";
+import { formatNightlySummary } from "../lib/nightly-summary";
 import { nightlyCostReport, runDatesWithUsage } from "../lib/nightly-cost";
 
 function parseFlagsAndArgs(args: string[]): { flags: Record<string, string>; positional: string[] } {
@@ -183,6 +184,9 @@ export async function memoryCommand(args: string[]): Promise<void> {
     } else if (dryRun) {
       console.log(`Briefing draft → ${result.artifactsDir}/briefing.md (dry-run, not landed)`);
     }
+
+    // Trivial days have nothing to tally; the stub briefing says so.
+    if (!result.trivial) console.log(`\n${formatNightlySummary(result).join("\n")}`);
 
     if (result.errors.length > 0) {
       console.log(`\nErrors (${result.errors.length}):`);
