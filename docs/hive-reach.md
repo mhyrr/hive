@@ -23,24 +23,24 @@ True parity isn't the goal. Reach is.
 
 ## Reach Matrix
 
-| | Claude Code (`hive`) | Pi (`hive -3`) | Codex (`hive -x`) | Cursor CLI (`hive -a`) |
-| --- | --- | --- | --- | --- |
-| **Identity** | ✓ SessionStart + PostCompact hook (`~/.claude/hooks/load-identity.sh`) | ✓ Generated `pi -e` extension per launch | ✓ `~/.codex/AGENTS.md`, refreshed pre-launch and by Codex SessionStart hook | ✓ Canonical identity prepended to the positional initial prompt; bare interactive consumes a synthetic first turn |
-| **MCP tools** | ✓ Native (`hive` MCP server) | ~ Via `pi-mcp-adapter` (install once, register in `~/.pi/agent/mcp.json`); names appear prefixed (`hive_hive_status` etc.) | ✓ Native via `[mcp_servers.hive]` in `~/.codex/config.toml` | ✓ Native via `~/.cursor/mcp.json`; approval persists per project after `cursor-agent mcp enable hive` |
-| **Project scope** | ✓ Resolved from `$PWD` against registered project paths | ✓ Same | ✓ Same — `hive -x` re-resolves before each launch so AGENTS.md reflects current cwd | ✓ Same — identity and MCP approval resolve from the launch `$PWD` |
-| **Council (`convene_council`)** | ✓ via MCP | ✓ via adapter | ✓ via MCP | ✓ via MCP |
-| **Doctor coverage** | ✓ `Identity`, `Hooks`, `MCP` groups | ✓ Pi group (warnings; Pi is optional) | ✓ Codex group (warnings; AGENTS freshness vs. `hive identity emit`) | ✓ Cursor group (warnings; binary, auth, MCP registration and approval) |
-| **Nightly transcript ingestion** | ✓ `~/.claude/projects/*/sessions` | n/a — Pi sessions not currently extracted | ✓ `~/.codex/sessions/YYYY/MM/DD` | n/a — Cursor sessions are not extracted |
+| | Claude Code (`hive`) | Pi (`hive -3`) | Codex (`hive -x`) | Cursor CLI (`hive -a`) | Antigravity CLI (`hive -g`) |
+| --- | --- | --- | --- | --- | --- |
+| **Identity** | ✓ SessionStart + PostCompact hook (`~/.claude/hooks/load-identity.sh`) | ✓ Generated `pi -e` extension per launch | ✓ `~/.codex/AGENTS.md`, refreshed pre-launch and by Codex SessionStart hook | ✓ Canonical identity prepended to the positional initial prompt; bare interactive consumes a synthetic first turn | ✓ Always-on rules `~/.gemini/config/rules/hive-identity-NN.md`, split under agy's 24 KB per-rule cap; refreshed pre-launch, also loaded by plain `agy` |
+| **MCP tools** | ✓ Native (`hive` MCP server) | ~ Via `pi-mcp-adapter` (install once, register in `~/.pi/agent/mcp.json`); names appear prefixed (`hive_hive_status` etc.) | ✓ Native via `[mcp_servers.hive]` in `~/.codex/config.toml` | ✓ Native via `~/.cursor/mcp.json`; approval persists per project after `cursor-agent mcp enable hive` | ✓ Native via `agy mcp add hive`; headless `agy -p` needs an allow rule such as `mcp(hive/*)` |
+| **Project scope** | ✓ Resolved from `$PWD` against registered project paths | ✓ Same | ✓ Same — `hive -x` re-resolves before each launch so AGENTS.md reflects current cwd | ✓ Same — identity and MCP approval resolve from the launch `$PWD` | ✓ Same — `hive -g` re-resolves before each launch |
+| **Council (`convene_council`)** | ✓ via MCP | ✓ via adapter | ✓ via MCP | ✓ via MCP | ✓ via MCP |
+| **Doctor coverage** | ✓ `Identity`, `Hooks`, `MCP` groups | ✓ Pi group (warnings; Pi is optional) | ✓ Codex group (warnings; AGENTS freshness vs. `hive identity emit`) | ✓ Cursor group (warnings; binary, auth, MCP registration and approval) | ✓ Antigravity group (binary, MCP command, rule freshness) |
+| **Nightly transcript ingestion** | ✓ `~/.claude/projects/*/sessions` | n/a — Pi sessions not currently extracted | ✓ `~/.codex/sessions/YYYY/MM/DD` | n/a — agy sessions are not extracted |
 
 Cells marked `~` are partial: functional but with friction worth
 naming. Cells marked `n/a` are intentional non-goals (see below).
 
 ## What `hive init` wires
 
-| Artifact | Claude Code | Pi | Codex | Cursor CLI |
-| --- | --- | --- | --- | --- |
-| Identity hook / file | `~/.claude/hooks/load-identity.sh` + `~/.claude/settings.json` | (generated per-launch) | `~/.codex/AGENTS.md` + `~/.hive/codex-load-identity.sh` + `~/.codex/hooks.json` | (prepended per launch; no installed identity file) |
-| MCP registration | (built-in to Claude Code) | `~/.pi/agent/mcp.json` | `[mcp_servers.hive]` in `~/.codex/config.toml` | `~/.cursor/mcp.json`; each project also needs approval |
+| Artifact | Claude Code | Pi | Codex | Cursor CLI | Antigravity CLI |
+| --- | --- | --- | --- | --- | --- |
+| Identity hook / file | `~/.claude/hooks/load-identity.sh` + `~/.claude/settings.json` | (generated per-launch) | `~/.codex/AGENTS.md` + `~/.hive/codex-load-identity.sh` + `~/.codex/hooks.json` | (prepended per launch; no installed identity file) | `~/.gemini/config/rules/hive-identity-NN.md` |
+| MCP registration | (built-in to Claude Code) | `~/.pi/agent/mcp.json` | `[mcp_servers.hive]` in `~/.codex/config.toml` | `~/.cursor/mcp.json`; each project also needs approval | `agy mcp add hive ~/.local/bin/hive-mcp` |
 
 All entries are best-effort and idempotent: missing runtimes are
 skipped silently, existing entries are preserved. `hive doctor`

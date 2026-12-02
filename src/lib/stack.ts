@@ -290,7 +290,7 @@ export const STACK_TRIGGERS: Record<string, string> = {
 };
 
 /** Harness emitting the stack hint. Affects wording, not content. */
-export type Harness = "claude" | "codex" | "pi" | "cursor";
+export type Harness = "claude" | "codex" | "pi" | "cursor" | "agy";
 
 /**
  * Build the session-start hint line for a detected stack.
@@ -329,7 +329,7 @@ export function buildStackHint(stack: string | null, harness: Harness = "claude"
   const scope = triggers ? ` for ${triggers}` : "";
   const canon = `Project stack: ${stack}. The ${stack}-* skills carry this project's domain canon${scope}`;
 
-  if (harness === "codex") {
+  if (harness === "codex" || harness === "agy") {
     return `${canon} — read the matching ~/.claude/skills/${stack}-*/SKILL.md when the work calls for it.`;
   }
 

@@ -448,7 +448,7 @@ describe("buildStackHint", () => {
     // The anti-pattern sentence was a rite, not information: it carried
     // nothing the named surfaces don't already carry, and it's the
     // always-do-X-before-Y shape that reads as ritual on newer models.
-    for (const harness of ["claude", "codex", "pi", "cursor"] as const) {
+    for (const harness of ["claude", "codex", "pi", "cursor", "agy"] as const) {
       for (const stack of ["elixir", "typescript", "rust"]) {
         const hint = buildStackHint(stack, harness);
         expect(hint).not.toContain("anti-pattern");

@@ -3,6 +3,7 @@ import { chmod, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { execSync } from "node:child_process";
 
+import { wireAgy } from "../lib/agy-wire";
 import { CODEX_DEFAULT_PROJECT_DOC_MAX_BYTES, wireCodex } from "../lib/codex-wire";
 import { wireCursor } from "../lib/cursor-wire";
 import { assembleIdentity } from "../lib/identity";
@@ -417,5 +418,31 @@ export async function initCommand(args: string[]): Promise<void> {
     }
   } catch {
     // intentional: Cursor integration is optional — skip on failure
+  }
+
+  // Antigravity CLI integration: write identity as always_on rules in
+  // ~/.gemini/config/rules/ and register HIVE MCP via `agy mcp add`.
+  // Best-effort — silent skip if agy isn't installed.
+  try {
+    const agyMcpBin = join(localBin, "hive-mcp");
+    // Same shape `hive -g` writes, so doctor sees one consistent identity.
+    const identity = await assembleIdentity({ harness: "agy", includePersona: true });
+    const agy = await wireAgy({ identity, mcpBinPath: agyMcpBin });
+
+    if (agy.detected) {
+      console.log();
+      if (agy.mcpAdded) {
+        console.log("Registered HIVE MCP server with agy");
+      } else if (agy.mcpAlreadyRegistered) {
+        console.log("HIVE MCP already registered with agy");
+      }
+      console.log(agy.rulesUnchanged
+        ? "agy identity rules already current in ~/.gemini/config/rules/"
+        : `Wrote HIVE identity to ~/.gemini/config/rules/ (${agy.rulesWritten} file(s) updated)`);
+    }
+  } catch (err) {
+    // intentional: agy integration is optional — report, don't abort init
+    console.log();
+    console.log(`Note: agy wiring failed (${err instanceof Error ? err.message : String(err)}). Run: hive doctor`);
   }
 }

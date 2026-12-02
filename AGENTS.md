@@ -12,6 +12,10 @@ Pi owns provider/model selection. Codex is optional via `hive -x` /
 Cursor CLI is optional via `hive -a` / `hive --cursor`. HIVE prepends the
 canonical identity to Cursor's positional initial prompt. `hive init`
 registers HIVE in `~/.cursor/mcp.json`; Cursor approval remains per project.
+Antigravity CLI is optional via `hive -g` / `hive --agy`. agy loads always-on
+rules from `~/.gemini/config/rules/` but cuts each file at 24 KB, so HIVE
+splits identity into `hive-identity-NN.md` files (`src/lib/agy-wire.ts`) and
+registers MCP with `agy mcp add`. agy owns model selection.
 
 HIVE's MCP tools live in `src/mcp-server.ts`; each tool's description is its
 contract. Claude Code defers them, so schemas load via ToolSearch on first use.

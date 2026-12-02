@@ -1,4 +1,4 @@
-export type Harness = "claude-code" | "codex" | "pi" | "cursor" | "identity-shell";
+export type Harness = "claude-code" | "codex" | "pi" | "cursor" | "agy" | "identity-shell";
 
 /**
  * Claude Code prompt-injection mode.
@@ -31,6 +31,7 @@ export function resolveHarness(args: string[]): HarnessSelection {
   if (process.env.HIVE_HARNESS === "codex") harness = "codex";
   if (process.env.HIVE_HARNESS === "pi") harness = "pi";
   if (process.env.HIVE_HARNESS === "cursor") harness = "cursor";
+  if (process.env.HIVE_HARNESS === "agy") harness = "agy";
   if (process.env.HIVE_CLAUDE_MODE === "owned") claudeMode = "owned";
   if (process.env.HIVE_CLAUDE_MODE === "bare") claudeMode = "bare";
 
@@ -46,6 +47,10 @@ export function resolveHarness(args: string[]): HarnessSelection {
     }
     if (arg === "-a" || arg === "--cursor") {
       harness = "cursor";
+      continue;
+    }
+    if (arg === "-g" || arg === "--agy" || arg === "--antigravity") {
+      harness = "agy";
       continue;
     }
     if (arg === "--claude" || arg === "--claude-code") {

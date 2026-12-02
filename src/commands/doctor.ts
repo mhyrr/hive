@@ -20,6 +20,11 @@ import {
   isCursorInstalled,
 } from "../lib/cursor-wire";
 import { LOAD_IDENTITY_HOOK } from "../lib/identity-hook-template";
+import {
+  findAgyBin,
+  getAgyHiveMcpCommand,
+  getAgyIdentityRulesStatus,
+} from "../lib/agy-wire";
 import { assembleIdentity } from "../lib/identity";
 import { checkInstallDrift } from "../lib/install-drift";
 import {
@@ -240,6 +245,51 @@ async function checkCodex(): Promise<Check[]> {
       // intentional: malformed hooks.json — report as failure
       checks.push({ status: "fail", label: "~/.codex/hooks.json is malformed" });
     }
+  }
+
+  return checks;
+}
+
+async function checkAgy(): Promise<Check[]> {
+  const agy = findAgyBin();
+  if (!agy) {
+    return [{
+      status: "pass",
+      label: "Antigravity CLI not installed (skipping)",
+      detail: "Optional alt harness; brew install --cask antigravity-cli to use `hive -g`.",
+    }];
+  }
+
+  const checks: Check[] = [];
+  const version = spawnSync(agy, ["--version"], { encoding: "utf-8", timeout: 5000 });
+  checks.push(version.status === 0
+    ? { status: "pass", label: `agy ${(version.stdout ?? "").trim().split("\n")[0] || "found"}` }
+    : { status: "warn", label: "agy version check failed" });
+
+  const command = getAgyHiveMcpCommand(agy);
+  if (command === null) {
+    checks.push({ status: "warn", label: "Could not read agy MCP servers", detail: "Run: agy mcp list" });
+  } else if (command === undefined) {
+    checks.push({ status: "warn", label: "hive not registered with agy", detail: "Run: hive init" });
+  } else if (existsSync(command)) {
+    checks.push({ status: "pass", label: "hive registered as an agy MCP server" });
+  } else {
+    checks.push({ status: "fail", label: `agy HIVE MCP command missing: ${command}`, detail: "Run: hive init" });
+  }
+
+  // Like Codex's global AGENTS.md, the rules reflect whichever project last
+  // refreshed them; `hive -g` refreshes them on every launch.
+  const rules = await getAgyIdentityRulesStatus(await assembleIdentity({ harness: "agy", includePersona: true }));
+  if (!rules.present) {
+    checks.push({ status: "warn", label: "agy identity rules missing", detail: "Run: hive init or launch with hive -g" });
+  } else if (rules.current) {
+    checks.push({ status: "pass", label: `agy identity rules match current HIVE identity (${rules.files} file(s))` });
+  } else {
+    checks.push({
+      status: "warn",
+      label: "agy identity rules stale for current project",
+      detail: "Launch with hive -g from this project, or run: hive init",
+    });
   }
 
   return checks;
@@ -978,6 +1028,7 @@ export async function doctorCommand(args: string[]): Promise<void> {
     { heading: "Codex", checks: await checkCodex() },
     { heading: "Pi", checks: await checkPi() },
     { heading: "Cursor", checks: await checkCursor() },
+    { heading: "Antigravity", checks: await checkAgy() },
     { heading: "Models", checks: checkModels() },
     { heading: "Scheduler", checks: checkScheduler() },
     {
