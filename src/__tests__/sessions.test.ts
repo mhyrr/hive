@@ -362,6 +362,85 @@ describe("Codex session extraction", () => {
       await rm(home, { recursive: true, force: true });
     }
   });
+
+  test("dedupes messages shared by resumed-session files and counts only sessions that add exchanges (TK-171)", async () => {
+    const originalHome = process.env.HOME;
+    const originalHiveHome = process.env.HIVE_HOME;
+    const home = await mkdtemp(join(tmpdir(), "hive-sessions-resume-"));
+    const hiveHome = join(home, ".hive");
+    const repoPath = join(home, "work", "hive");
+
+    process.env.HOME = home;
+    process.env.HIVE_HOME = hiveHome;
+
+    try {
+      await ensureHiveScaffold(hiveHome);
+      await mkdir(join(hiveHome, "projects", "hive"), { recursive: true });
+      await mkdir(repoPath, { recursive: true });
+      await writeFile(
+        join(hiveHome, "projects", "hive", "config.md"),
+        `---\nname: hive\npath: ${repoPath}\n---\n`,
+      );
+
+      const sessionDir = join(home, ".codex", "sessions", "2026", "05", "05");
+      await mkdir(sessionDir, { recursive: true });
+      const meta = JSON.stringify({
+        timestamp: "2026-05-05T14:00:00.000Z",
+        type: "session_meta",
+        payload: { cwd: repoPath },
+      });
+      const msg = (timestamp: string, role: "user" | "assistant", text: string) =>
+        JSON.stringify({
+          timestamp,
+          type: "response_item",
+          payload: {
+            type: "message",
+            role,
+            content: [{ type: role === "user" ? "input_text" : "output_text", text }],
+          },
+        });
+      const first = msg("2026-05-05T14:00:01.000Z", "user", "first question");
+      const second = msg("2026-05-05T14:00:02.000Z", "assistant", "first answer");
+      const third = msg("2026-05-05T14:10:00.000Z", "user", "follow-up after resume");
+
+      // Original session, a resumed copy that replays it and adds one message,
+      // and a second resume that replays everything and adds nothing.
+      await writeFile(join(sessionDir, "rollout-a.jsonl"), [meta, first, second].join("\n") + "\n");
+      await writeFile(join(sessionDir, "rollout-b.jsonl"), [meta, first, second, third].join("\n") + "\n");
+      await writeFile(join(sessionDir, "rollout-c.jsonl"), [meta, first, second, third].join("\n") + "\n");
+
+      const projects = await extractAllRecentExchanges(
+        24,
+        new Date("2026-05-05T15:00:00.000Z"),
+      );
+      expect(projects).toHaveLength(1);
+      const texts = projects[0]!.exchanges.map((e) => e.text);
+      expect(texts.sort()).toEqual(
+        ["first answer", "first question", "follow-up after resume"].sort(),
+      );
+      // File order is readdir order, so the credited sessions are 1 or 2 but
+      // never 3: rollout-c adds nothing in any order.
+      expect(projects[0]!.sessionCount).toBeGreaterThanOrEqual(1);
+      expect(projects[0]!.sessionCount).toBeLessThan(3);
+
+      // Two files with identical content are one session, in any order.
+      await rm(join(sessionDir, "rollout-a.jsonl"));
+      await rm(join(sessionDir, "rollout-b.jsonl"));
+      await writeFile(join(sessionDir, "rollout-d.jsonl"), [meta, first, second, third].join("\n") + "\n");
+      const again = await extractAllRecentExchanges(
+        24,
+        new Date("2026-05-05T15:00:00.000Z"),
+      );
+      expect(again[0]!.exchanges).toHaveLength(3);
+      expect(again[0]!.sessionCount).toBe(1);
+    } finally {
+      if (originalHome === undefined) delete process.env.HOME;
+      else process.env.HOME = originalHome;
+      if (originalHiveHome === undefined) delete process.env.HIVE_HOME;
+      else process.env.HIVE_HOME = originalHiveHome;
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
