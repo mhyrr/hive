@@ -534,8 +534,18 @@ export async function extractAllExchangesInWindow(
   const recentBundles = findSessionsInWindow(window);
   const result = new Map<string, ProjectExchanges>();
 
+  // Resumed sessions copy earlier messages into a new transcript file. Dedupe
+  // per project on timestamp|role|text so each message counts once, and count a
+  // session only when it adds at least one new exchange (TK-171).
+  const seen = new Map<string, Set<string>>();
+
   for (const bundle of recentBundles) {
     const projectName = await resolveProjectName(bundle);
+    let projectSeen = seen.get(projectName);
+    if (!projectSeen) {
+      projectSeen = new Set<string>();
+      seen.set(projectName, projectSeen);
+    }
     const allExchanges: ExtractedExchange[] = [];
     let sessionCount = 0;
     for (const file of bundle.files) {
@@ -544,8 +554,14 @@ export async function extractAllExchangesInWindow(
         sessionId: basename(file, ".jsonl"),
         window,
       });
-      if (fileExchanges.length === 0) continue;
-      allExchanges.push(...fileExchanges);
+      const fresh = fileExchanges.filter((e) => {
+        const key = `${e.timestamp}|${e.role}|${e.text}`;
+        if (projectSeen.has(key)) return false;
+        projectSeen.add(key);
+        return true;
+      });
+      if (fresh.length === 0) continue;
+      allExchanges.push(...fresh);
       sessionCount++;
     }
     if (allExchanges.length === 0) continue;
