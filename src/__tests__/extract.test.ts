@@ -22,6 +22,9 @@ import {
   type ConditionReport,
   type ProjectSignal,
 } from "../lib/condition";
+import { isolateHome } from "./isolate-home";
+
+isolateHome();
 
 // ---------------------------------------------------------------------------
 // parseExtractionJson — tolerates code fences and stray prose

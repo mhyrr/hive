@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import {
   auditProjectInstructionFiles,
+  findNestedInstructionFiles,
   formatBytes,
   isAgentsImport,
   NESTED_BUDGET_BYTES,
@@ -240,5 +241,31 @@ describe("no root instruction file", () => {
     const findings = audit();
     expect(findings).toHaveLength(1);
     expect(findings[0]).toEqual({ severity: "pass", code: "root-none", label: "no root instruction file" });
+  });
+});
+
+describe("gitignored paths", () => {
+  async function nestedAgents(rel: string, content = "x\n"): Promise<void> {
+    await mkdir(join(repo, rel), { recursive: true });
+    await writeFile(join(repo, rel, "AGENTS.md"), content);
+  }
+
+  test("ignored directories and files are not nested instruction files (TK-154)", async () => {
+    Bun.spawnSync(["git", "init", "-q", repo]);
+    await writeFile(join(repo, ".gitignore"), "tmp/\nlib/scratch/AGENTS.md\n");
+    await writeFile(join(repo, "AGENTS.md"), "# Root\n");
+    await nestedAgents("tmp/Cohere.OnboardingTest/case", filler(NESTED_BUDGET_BYTES + 1));
+    await nestedAgents("lib/scratch");
+    await nestedAgents("lib/real");
+
+    expect(findNestedInstructionFiles(repo).map((f) => f.rel)).toEqual([join("lib", "real", "AGENTS.md")]);
+    expect(byCode(audit(), "nested-size")).toEqual([]);
+  });
+
+  test("a directory that is not a git repo keeps the plain walk", async () => {
+    await writeFile(join(repo, ".gitignore"), "tmp/\n");
+    await nestedAgents("tmp");
+
+    expect(findNestedInstructionFiles(repo).map((f) => f.rel)).toEqual([join("tmp", "AGENTS.md")]);
   });
 });

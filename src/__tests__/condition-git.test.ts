@@ -6,6 +6,9 @@ import { spawnSync } from "node:child_process";
 
 import { buildConditionReport } from "../lib/condition";
 import { ensureHiveScaffold } from "../lib/paths";
+import { isolateHome } from "./isolate-home";
+
+isolateHome();
 
 function git(repo: string, ...args: string[]): string {
   const r = spawnSync("git", ["-C", repo, ...args], { encoding: "utf-8" });

@@ -11,6 +11,7 @@
 
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
+import { spawnSync } from "node:child_process";
 
 /** Rule 1: a root instruction file stays under 8 KB ... */
 export const ROOT_BUDGET_BYTES = 8192;
@@ -128,13 +129,35 @@ export interface NestedInstructionFile {
 }
 
 /**
+ * Paths under `projectPath` that git ignores, relative to it, with a wholly
+ * ignored directory listed once. Empty when this isn't a git repo (or git
+ * can't answer), which leaves the plain walk.
+ */
+function gitIgnoredPaths(projectPath: string): Set<string> {
+  // An inherited GIT_DIR (we may run inside a hook) would answer for another repo.
+  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, ...env } = process.env;
+  const result = spawnSync(
+    "git",
+    ["-C", projectPath, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
+    { encoding: "utf-8", env, maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (result.status !== 0) return new Set();
+  // Directories come back as "tmp/"; join() drops the need for the slash.
+  return new Set(result.stdout.split("\0").filter(Boolean).map((p) => join(p.replace(/\/$/, ""))));
+}
+
+/**
  * Bounded, symlink-free walk for instruction files below the repo root.
  * `.claude/rules/*.md` is picked up separately: it lives under a hidden
  * directory the walk skips, and it is the Claude-only nested mechanism
  * (Codex ignores it) so it still counts against a reader's budget.
+ *
+ * The walk skips what git ignores (scratch trees, test fixtures). Rules files
+ * are counted even when ignored: Claude loads them from disk regardless.
  */
 export function findNestedInstructionFiles(projectPath: string): NestedInstructionFile[] {
   const found: NestedInstructionFile[] = [];
+  const ignored = gitIgnoredPaths(projectPath);
 
   const visit = (dir: string, depth: number): void => {
     let entries;
@@ -147,6 +170,7 @@ export function findNestedInstructionFiles(projectPath: string): NestedInstructi
     for (const entry of entries) {
       const full = join(dir, entry.name);
       if (entry.isSymbolicLink()) continue; // never follow symlinks
+      if (ignored.has(relative(projectPath, full))) continue;
       if (entry.isDirectory()) {
         if (depth >= MAX_WALK_DEPTH) continue;
         if (entry.name.startsWith(".")) continue;
