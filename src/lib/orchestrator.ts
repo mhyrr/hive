@@ -37,6 +37,7 @@ import { applyDecisions } from "./apply";
 import { promoteReflectionsBatch } from "./reflections";
 import { writePendingSection } from "./identity-candidates";
 import { buildDashboard } from "./dashboard";
+import { pruneRuns, pruneTotals } from "./run-retention";
 import { listProjects } from "./paths";
 import { loadTranscripts } from "./transcript";
 import { runProjectTasteExtract } from "./taste-extract";
@@ -325,6 +326,7 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
       result.passes.F = { pass: "F", status: "skipped", detail: "dry-run + trivial" };
       result.passes.dashboard = { pass: "dashboard", status: "skipped", detail: "dry-run" };
     }
+    await pruneOldRuns(paths, result, runClock, emit);
     result.finishedAt = new Date().toISOString();
     result.totalDurationMs = nowMs() - startMs;
     return result;
@@ -726,9 +728,40 @@ export async function runNightly(options: RunNightlyOptions): Promise<NightlyRes
     await noteStopInBriefing(runDir, result.briefingPath, guard.stop, date);
   }
 
+  await pruneOldRuns(paths, result, runClock, emit);
+
   result.finishedAt = new Date().toISOString();
   result.totalDurationMs = nowMs() - startMs;
   return result;
+}
+
+/** Drop transcript copies from run folders past the retention window
+ * (TK-172). Only after a clean live run: a failed night may still be retried
+ * or debugged from what is on disk. */
+async function pruneOldRuns(
+  paths: HivePaths,
+  result: NightlyResult,
+  runClock: Date,
+  emit: (event: ProgressEvent) => void,
+): Promise<void> {
+  if (result.dryRun || result.errors.length > 0) return;
+  try {
+    const report = await pruneRuns(paths, { date: result.date, today: runClock.toISOString().slice(0, 10) });
+    result.errors.push(...report.errors.map((e) => `prune: ${e}`));
+    const t = pruneTotals(report);
+    if (t.folders > 0) {
+      emit({
+        type: "pass-complete",
+        report: {
+          pass: "prune",
+          status: "complete",
+          detail: `${t.files} file(s) deleted and ${t.resumeFiles} resume.json scrubbed in ${t.folders} run folder(s)`,
+        },
+      });
+    }
+  } catch (err) {
+    result.errors.push(`prune: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 /** Say in the briefing why the run stopped, so a stopped night never reads as

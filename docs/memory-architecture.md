@@ -515,6 +515,14 @@ in that run is named in the log rather than retried. V re-runs whenever B or
 C produced new output in the retry. Taste resumes per project. `--force`
 re-runs everything; dry-runs neither read nor write the manifest.
 
+**Retention.** Run folders quote transcripts, which can carry client data.
+After a live run with no errors, folders dated more than 14 days before the
+run lose `condition.json`, `candidates.*` and `taste-flags.*`, and
+`resume.json` has every `taste[*].tc` set to null. Other files and the folder
+stay. `hive memory prune-runs --dry-run` lists what would go; `--days` can
+widen the window, never narrow it. A pruned date can no longer be re-run with
+`hive memory verify` or `apply`; re-run the nightly for that date instead.
+
 **Run guard (TK-163).** `src/lib/run-guard.ts` wraps each step: one
 project's B, C, each V shard and the brief, and one project's TA/TB and TC.
 On battery, one timeout stops the run's model calls at once, with no retry:

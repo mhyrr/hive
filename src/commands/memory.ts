@@ -26,6 +26,8 @@ import { applyDecisions } from "../lib/apply";
 import { runNightly, type PassReport } from "../lib/orchestrator";
 import { formatNightlySummary } from "../lib/nightly-summary";
 import { nightlyCostReport, runDatesWithUsage } from "../lib/nightly-cost";
+import { formatPruneReport, pruneRuns, RETENTION_DAYS } from "../lib/run-retention";
+import { toDateLabel } from "../lib/time";
 
 function parseFlagsAndArgs(args: string[]): { flags: Record<string, string>; positional: string[] } {
   const flags: Record<string, string> = {};
@@ -45,6 +47,29 @@ function parseFlagsAndArgs(args: string[]): { flags: Record<string, string>; pos
     }
   }
   return { flags, positional };
+}
+
+const PRUNE_USAGE = "hive memory prune-runs [--days N] [--dry-run]";
+
+/** Strict, because this command deletes: a mistyped `--dry-run` must not fall
+ * through to a live prune. */
+export function parsePruneArgs(rest: string[]): { days: number; dryRun: boolean } {
+  let days = RETENTION_DAYS;
+  let dryRun = false;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!;
+    if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--days") {
+      days = Number(rest[++i]);
+      if (!Number.isInteger(days) || days < RETENTION_DAYS) {
+        throw new UsageError(`--days needs a whole number, ${RETENTION_DAYS} or more\n\n${PRUNE_USAGE}`);
+      }
+    } else {
+      throw new UsageError(`Unknown argument: ${arg}\n\n${PRUNE_USAGE}`);
+    }
+  }
+  return { days, dryRun };
 }
 
 const SEARCH_USAGE = "hive memory search <query> [--top-k N] [--logs] [--tag t] [--section s]";
@@ -114,6 +139,10 @@ export async function memoryCommand(args: string[]): Promise<void> {
   hive memory shadow-report [--date YYYY-MM-DD] [--days N]
                                            Total the shadow verifier's disagreements over the
                                            last N shadow nights through --date (default 7)
+  hive memory prune-runs [--days N] [--dry-run]
+                                           Delete transcript copies from run folders older
+                                           than N days (default and minimum 14). The live
+                                           nightly does this after a run with no errors
   hive memory restore <hash>               Move an archived entry back into knowledge.md
   hive memory archive-superseded [--dry-run]
                                            Move struck-through superseded lines to archive.md
@@ -222,6 +251,14 @@ export async function memoryCommand(args: string[]): Promise<void> {
       else if (rest[i] === "--days") days = Math.max(1, Number(rest[++i]) || 7);
     }
     console.log(summarizeShadowNights(await loadShadowNights(paths, through, days)));
+    return;
+  }
+
+  if (subcommand === "prune-runs") {
+    const today = toDateLabel();
+    const report = await pruneRuns(paths, { date: today, today, ...parsePruneArgs(args.slice(1)) });
+    console.log(formatPruneReport(report));
+    if (report.errors.length > 0) process.exitCode = 1;
     return;
   }
 

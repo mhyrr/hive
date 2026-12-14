@@ -1164,3 +1164,55 @@ describe("runNightly — RunGuard (TK-163)", () => {
     expect(result.stopped).toBeNull();
   }, SLOW);
 });
+
+// ---------------------------------------------------------------------------
+// Run-folder retention (TK-172)
+// ---------------------------------------------------------------------------
+
+describe("runNightly — run-folder retention", () => {
+  const today = new Date().toISOString().slice(0, 10);
+
+  async function withOldRun(): Promise<{ paths: HivePaths; oldCondition: string }> {
+    const paths = await freshHomeWith(["alpha"]);
+    const dir = join(paths.memoryRunsDir, "2026-01-01");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "condition.json"), "{}");
+    return { paths, oldCondition: join(dir, "condition.json") };
+  }
+
+  test("a clean live run prunes old folders, trivial days included", async () => {
+    const { paths, oldCondition } = await withOldRun();
+    const result = await runNightly({ paths, date: today, caller: makeStub({}) });
+
+    expect(result.trivial).toBe(true);
+    expect(result.errors).toEqual([]);
+    expect(existsSync(oldCondition)).toBe(false);
+  });
+
+  test("a clean run with activity prunes, and keeps tonight's files", async () => {
+    const { paths, oldCondition } = await withOldRun();
+    await seedActivity(paths, "alpha", today);
+    const result = await runNightly({ paths, date: today, caller: makeStub({}) });
+
+    expect(result.trivial).toBe(false);
+    expect(result.errors).toEqual([]);
+    expect(existsSync(oldCondition)).toBe(false);
+    expect(existsSync(join(result.artifactsDir, "condition.json"))).toBe(true);
+  });
+
+  test("a dry run prunes nothing", async () => {
+    const { paths, oldCondition } = await withOldRun();
+    await runNightly({ paths, date: today, dryRun: true, caller: makeStub({}) });
+
+    expect(existsSync(oldCondition)).toBe(true);
+  });
+
+  test("a run with errors prunes nothing", async () => {
+    const { paths, oldCondition } = await withOldRun();
+    await seedActivity(paths, "alpha", today);
+    const result = await runNightly({ paths, date: today, caller: makeStub({ failV: true }) });
+
+    expect(result.errors.length).toBeGreaterThan(0);
+    expect(existsSync(oldCondition)).toBe(true);
+  });
+});
