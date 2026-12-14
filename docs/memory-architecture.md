@@ -518,7 +518,8 @@ re-runs everything; dry-runs neither read nor write the manifest.
 **Retention.** Run folders quote transcripts, which can carry client data.
 After a live run with no errors, folders dated more than 14 days before the
 run lose `condition.json`, `candidates.*` and `taste-flags.*`, and
-`resume.json` has every `taste[*].tc` set to null. Other files and the folder
+`resume.json` has every `taste[*].tc` set to null, and `taste-decisions.json`
+has every `handoffsToFacts[].evidence` emptied. Other files and the folder
 stay. `hive memory prune-runs --dry-run` lists what would go; `--days` can
 widen the window, never narrow it. A pruned date can no longer be re-run with
 `hive memory verify` or `apply`; re-run the nightly for that date instead.

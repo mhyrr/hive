@@ -755,7 +755,7 @@ async function pruneOldRuns(
         report: {
           pass: "prune",
           status: "complete",
-          detail: `${t.files} file(s) deleted and ${t.resumeFiles} resume.json scrubbed in ${t.folders} run folder(s)`,
+          detail: `${t.files} file(s) deleted and ${t.resumeFiles + t.decisionsFiles} scrubbed in ${t.folders} run folder(s)`,
         },
       });
     }

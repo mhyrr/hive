@@ -1,7 +1,8 @@
 // Retention for nightly run folders (TK-172). runs/{DATE}/ keeps verbatim
 // transcript excerpts, which can carry client data. Once a folder is older than
-// the window, the files that quote transcripts are deleted and the TC results
-// inside resume.json are nulled. Everything else, and the folder, stays.
+// the window, the files that quote transcripts are deleted, and the quotes held
+// inside resume.json and taste-decisions.json are removed. Everything else, and
+// the folder, stays.
 //
 // Only direct children of memoryRunsDir are touched. Symlinked run folders are
 // skipped, and a symlinked file is unlinked without following it.
@@ -22,6 +23,7 @@ export const RETENTION_DAYS = 14;
 const PRUNED_FILE = /^(condition\.json|candidates\..+|taste-flags\..+)$/;
 const RUN_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const RESUME = "resume.json";
+const DECISIONS = "taste-decisions.json";
 
 export interface PrunedFolder {
   date: string;
@@ -29,6 +31,8 @@ export interface PrunedFolder {
   files: Array<{ name: string; bytes: number }>;
   /** Bytes removed from resume.json by nulling taste[*].tc; null when it had none. */
   resumeBytes: number | null;
+  /** The same for the evidence removed from taste-decisions.json. */
+  decisionsBytes: number | null;
 }
 
 export interface PruneReport {
@@ -73,7 +77,7 @@ export async function pruneRuns(paths: HivePaths, options: PruneOptions): Promis
 
   for (const date of dates) {
     const dir = join(paths.memoryRunsDir, date);
-    const folder: PrunedFolder = { date, files: [], resumeBytes: null };
+    const folder: PrunedFolder = { date, files: [], resumeBytes: null, decisionsBytes: null };
     // One bad file must not leave every later folder unpruned.
     const attempt = async (name: string, work: () => Promise<void>): Promise<void> => {
       try {
@@ -95,38 +99,58 @@ export async function pruneRuns(paths: HivePaths, options: PruneOptions): Promis
           });
         } else if (entry.name === RESUME && entry.isFile()) {
           await attempt(entry.name, async () => {
-            folder.resumeBytes = await scrubResume(file, dryRun);
+            folder.resumeBytes = await scrubJson(file, dryRun, nullTasteResults);
+          });
+        } else if (entry.name === DECISIONS && entry.isFile()) {
+          await attempt(entry.name, async () => {
+            folder.decisionsBytes = await scrubJson(file, dryRun, emptyHandoffEvidence);
           });
         }
       }
     });
-    if (folder.files.length > 0 || folder.resumeBytes !== null) report.folders.push(folder);
+    const scrubbed = folder.resumeBytes !== null || folder.decisionsBytes !== null;
+    if (folder.files.length > 0 || scrubbed) report.folders.push(folder);
   }
   return report;
 }
 
-/** Null every taste[*].tc, which holds whole taste candidates, quotes included.
- * The rest of the manifest stays: the cadence gate reads it. Returns the bytes
- * removed, or null when there was nothing to null. */
-async function scrubResume(file: string, dryRun: boolean): Promise<number | null> {
+/** Rewrite a JSON file with its quotes removed. `strip` edits the parsed value
+ * and says whether it found any. Returns the bytes removed, or null when there
+ * was nothing to remove. */
+async function scrubJson<T>(file: string, dryRun: boolean, strip: (value: T) => boolean): Promise<number | null> {
   const raw = await readFile(file, "utf-8");
-  let manifest: { taste?: Record<string, { tc?: unknown } | null> };
+  let value: T;
   try {
-    manifest = JSON.parse(raw);
+    value = JSON.parse(raw) as T;
   } catch {
     // A JSON parse error quotes the input, so it is not passed on.
     throw new Error("not valid JSON; left as is");
   }
-  const held = Object.values(manifest?.taste ?? {}).filter((t) => t != null && t.tc != null);
-  if (held.length === 0) return null;
-  for (const t of held) t!.tc = null;
-  const next = JSON.stringify(manifest, null, 2);
+  if (!strip(value)) return null;
+  const next = JSON.stringify(value, null, 2);
   if (!dryRun) {
-    // Rename into place: a half-written manifest would read as "no taste run".
+    // Rename into place: a half-written resume.json would read as "no taste
+    // run", and the dashboard reads taste-decisions.json.
     await writeFile(`${file}.tmp`, next);
     await rename(`${file}.tmp`, file);
   }
   return Buffer.byteLength(raw) - Buffer.byteLength(next);
+}
+
+/** resume.json: taste[*].tc holds whole taste candidates, quotes included. The
+ * rest of the manifest stays, because the cadence gate reads it. */
+function nullTasteResults(manifest: { taste?: Record<string, { tc?: unknown } | null> } | null): boolean {
+  const held = Object.values(manifest?.taste ?? {}).filter((t) => t != null && t.tc != null);
+  for (const t of held) t!.tc = null;
+  return held.length > 0;
+}
+
+/** taste-decisions.json: the handoffs keep their entries, so counts hold, and
+ * lose their evidence, which is where the verbatim quotes are. */
+function emptyHandoffEvidence(result: { handoffsToFacts?: Array<{ evidence?: unknown[] } | null> } | null): boolean {
+  const held = (result?.handoffsToFacts ?? []).filter((h) => h?.evidence?.length);
+  for (const h of held) h!.evidence = [];
+  return held.length > 0;
 }
 
 /** `candidates.B.hive.json` → `candidates.B.*.json`, so counts carry no project names. */
@@ -144,6 +168,8 @@ export interface PruneTotals {
   byType: Record<string, { files: number; bytes: number }>;
   resumeFiles: number;
   resumeBytes: number;
+  decisionsFiles: number;
+  decisionsBytes: number;
 }
 
 export function pruneTotals(report: PruneReport): PruneTotals {
@@ -154,6 +180,8 @@ export function pruneTotals(report: PruneReport): PruneTotals {
     byType: {},
     resumeFiles: 0,
     resumeBytes: 0,
+    decisionsFiles: 0,
+    decisionsBytes: 0,
   };
   for (const folder of report.folders) {
     for (const { name, bytes } of folder.files) {
@@ -167,6 +195,10 @@ export function pruneTotals(report: PruneReport): PruneTotals {
       totals.resumeFiles++;
       totals.resumeBytes += folder.resumeBytes;
     }
+    if (folder.decisionsBytes !== null) {
+      totals.decisionsFiles++;
+      totals.decisionsBytes += folder.decisionsBytes;
+    }
   }
   return totals;
 }
@@ -179,6 +211,7 @@ export function formatPruneReport(report: PruneReport): string {
   for (const folder of report.folders) {
     const names = folder.files.map((f) => f.name);
     if (folder.resumeBytes !== null) names.push(`${RESUME} (null taste[*].tc)`);
+    if (folder.decisionsBytes !== null) names.push(`${DECISIONS} (empty handoff evidence)`);
     lines.push(`${folder.date}: ${names.join(", ")}`);
   }
   if (lines.length > 0) lines.push("");
@@ -188,9 +221,9 @@ export function formatPruneReport(report: PruneReport): string {
     lines.push(`  ${type}: ${row.files} file(s), ${row.bytes} bytes`);
   }
   lines.push(`${verb}: ${t.files} file(s), ${t.bytes} bytes`);
-  lines.push(
-    `resume.json ${report.dryRun ? "to rewrite" : "rewritten"}: ${t.resumeFiles} file(s), ${t.resumeBytes} bytes removed`,
-  );
+  const rewrite = report.dryRun ? "to rewrite" : "rewritten";
+  lines.push(`${RESUME} ${rewrite}: ${t.resumeFiles} file(s), ${t.resumeBytes} bytes removed`);
+  lines.push(`${DECISIONS} ${rewrite}: ${t.decisionsFiles} file(s), ${t.decisionsBytes} bytes removed`);
   if (report.errors.length > 0) {
     lines.push(`Errors (${report.errors.length}):`);
     for (const e of report.errors) lines.push(`  ! ${e}`);

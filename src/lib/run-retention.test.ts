@@ -37,6 +37,15 @@ const KEPT = [
 ];
 const ALL = [...PRUNED, ...KEPT].sort();
 
+const DECISIONS_FIXTURE = {
+  written: 1,
+  decisions: [{ dedupe_key: "kept-key" }],
+  handoffsToFacts: [
+    { rule_statement: "a rule", evidence: [{ quote: "quoted text", confidence: 0.9 }] },
+    { rule_statement: "another", evidence: [] },
+  ],
+};
+
 let home: string;
 let paths: HivePaths;
 
@@ -44,6 +53,7 @@ async function seed(date: string): Promise<void> {
   const dir = join(paths.memoryRunsDir, date);
   await mkdir(dir, { recursive: true });
   for (const name of ALL) await writeFile(join(dir, name), "{}");
+  await writeFile(join(dir, "taste-decisions.json"), JSON.stringify(DECISIONS_FIXTURE, null, 2));
   await writeManifest(paths, {
     ...emptyManifest(date),
     F: `${date}T02:00:00Z`,
@@ -58,6 +68,8 @@ async function seed(date: string): Promise<void> {
 const list = async (date: string): Promise<string[]> => (await readdir(join(paths.memoryRunsDir, date))).sort();
 const resume = async (date: string) =>
   JSON.parse(await readFile(join(paths.memoryRunsDir, date, "resume.json"), "utf-8"));
+const decisions = async (date: string) =>
+  JSON.parse(await readFile(join(paths.memoryRunsDir, date, "taste-decisions.json"), "utf-8"));
 const prune = (extra: { days?: number; dryRun?: boolean; date?: string } = {}) =>
   pruneRuns(paths, { date: TODAY, today: TODAY, ...extra });
 
@@ -100,6 +112,20 @@ describe("pruneRuns", () => {
     expect(JSON.stringify(after)).not.toContain("quoted text");
   });
 
+  test("taste-decisions.json loses the handoff quotes and keeps its counts", async () => {
+    const report = await prune();
+    expect(await decisions(OLD)).toEqual({
+      ...DECISIONS_FIXTURE,
+      handoffsToFacts: [
+        { rule_statement: "a rule", evidence: [] },
+        { rule_statement: "another", evidence: [] },
+      ],
+    });
+    expect(pruneTotals(report).decisionsFiles).toBe(2);
+    expect(await decisions(EDGE)).toEqual(DECISIONS_FIXTURE);
+    expect(await decisions(TODAY)).toEqual(DECISIONS_FIXTURE);
+  });
+
   test("the taste gate answers the same before and after", async () => {
     // Only pruned folders hold a finished taste run, so the gate must read them.
     await rm(join(paths.memoryRunsDir, EDGE), { recursive: true });
@@ -126,6 +152,7 @@ describe("pruneRuns", () => {
     const dry = await prune({ dryRun: true });
     expect(await list(OLD)).toEqual(ALL);
     expect(await resume(OLD)).toEqual(before);
+    expect(await decisions(OLD)).toEqual(DECISIONS_FIXTURE);
     expect(formatPruneReport(dry)).toContain("Dry run: nothing was changed.");
     expect(pruneTotals(await prune())).toEqual(pruneTotals(dry));
   });
