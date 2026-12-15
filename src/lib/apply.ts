@@ -396,33 +396,19 @@ async function applyReflectionDecision(
   decision: VerifierDecision,
   index: number,
   pendingLandings: ReflectionLanding[],
-  rejections: VerifierDecision[],
-): Promise<{ accepted: number; rejected: number }> {
+): Promise<void> {
   const candidate = ctx.sources.C[index];
-  if (!candidate) return { accepted: 0, rejected: 0 };
-
-  if (decision.action === "accept") {
-    pendingLandings.push({
-      subject: candidate.subject,
-      content: candidate.content,
-      tags: candidate.tags,
-      provenance: candidate.provenance,
-    });
-    return { accepted: 1, rejected: 0 };
-  }
-  if (decision.action === "reject") {
-    rejections.push(decision);
-    return { accepted: 0, rejected: 1 };
-  }
-  // supersede / merge for reflections is out of scope in V1 — the V0 reflections
-  // file isn't hash-keyed. Treat as accept with a log entry.
+  if (!candidate) return;
+  // The caller records rejections, as it does for project decisions (TK-124).
+  if (decision.action === "reject") return;
+  // accept lands as written. supersede / merge for reflections is out of scope
+  // in V1 — the V0 reflections file isn't hash-keyed — so they land too.
   pendingLandings.push({
     subject: candidate.subject,
     content: candidate.content,
     tags: candidate.tags,
     provenance: candidate.provenance,
   });
-  return { accepted: 1, rejected: 0 };
 }
 
 // ---------------------------------------------------------------------------
@@ -592,18 +578,11 @@ export async function applyDecisions(opts: ApplyOptions): Promise<ApplyResult> {
       continue;
     }
     if (source.kind === "C") {
-      const r = await applyReflectionDecision(
-        ctx,
-        decision,
-        source.index,
-        reflectionLandings,
-        rejections,
-      );
+      await applyReflectionDecision(ctx, decision, source.index, reflectionLandings);
       if (decision.action === "reject") {
         rejections.push(decision);
       }
-      // C decisions don't have a project outcome; just skip
-      void r;
+      // C decisions don't have a project outcome
       continue;
     }
 

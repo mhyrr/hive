@@ -352,10 +352,10 @@ Available to supported harnesses when the HIVE MCP server is registered:
 | `hive memory convention <text>` | Add a convention |
 | `hive memory decision <text>` | Add a decision |
 | `hive memory question <text>` | Add an open question |
-| `hive memory search <query>` | Search memory (`--top-k N`, `--logs`, `--tag`, `--section`) |
+| `hive memory search <query>` | Search memory (`--top-k N`, `--logs`, `--include-superseded`, `--tag`, `--section`) |
 | `hive memory reflect` | Batch-write learnings from stdin (JSON) |
 | `hive taste status` | Taste store tally (`--since`, `--json`); see `hive taste --help` for `review`, `reject`, `admit`, `relink` |
-| `hive memory extract-sessions` | Condense last 24h session transcripts for nightly |
+| `hive memory condition` | Pass A: build the nightly signal report from the last 24h |
 | `hive identity emit` | Print the canonical identity prefix used by hooks and harness launchers |
 | `hive identity candidates` | List IDENTITY.md / SELF.md candidates waiting on an answer (`approve <id>` or `decline <id>`) |
 | `hive context` | Audit session-start context size against budgets (alias: `hive prompts`) |

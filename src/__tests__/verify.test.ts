@@ -39,6 +39,9 @@ import { ensureHiveScaffold, type HivePaths } from "../lib/paths";
 import { appendCandidate, appendProjectMemory, entryHash } from "../lib/memory";
 import { buildConditionReport, writeConditionReport } from "../lib/condition";
 import type { ModelCaller } from "../lib/extract";
+import { isolateHome } from "./isolate-home";
+
+isolateHome();
 
 // ---------------------------------------------------------------------------
 // Pricing

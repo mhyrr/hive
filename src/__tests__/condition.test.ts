@@ -11,6 +11,9 @@ import {
 } from "../lib/condition";
 import { ensureHiveScaffold } from "../lib/paths";
 import type { ExtractedExchange } from "../lib/sessions";
+import { isolateHome } from "./isolate-home";
+
+isolateHome();
 
 const ONE_HOUR = 1000 * 60 * 60;
 
