@@ -20,6 +20,11 @@ dependency worth mentioning.
 The coding CLI still handles the conversation, tools, and files. HIVE supplies
 the context that must survive the session.
 
+HIVE works alone. We recommend you run it with
+[comb](https://github.com/mhyrr/comb), which runs background agents on top of
+HIVE and gives you one page for everything that waits on you. See
+[Best with comb](#best-with-comb).
+
 ## What HIVE Adds
 
 ### One wrapper for five CLIs
@@ -158,8 +163,9 @@ Antigravity loads them from always-on rule files that `hive -g` refreshes.
   agreement and disagreement. It supports standard and adversarial-dialectic
   modes. [Perplexity](https://perplexity.ai/) inspired it.
 - **Dashboard.** `hive dashboard` opens a verdict for each project. HIVE can
-  serve it at `127.0.0.1:7777` or build `~/.hive/dashboard/index.html`. See
-  [The Dashboard](#the-dashboard) and [docs/dashboard.md](docs/dashboard.md).
+  serve it at `127.0.0.1:7777` or build `~/.hive/dashboard/index.html`. For
+  daily use we recommend comb's page in its place. See
+  [Best with comb](#best-with-comb) and [docs/dashboard.md](docs/dashboard.md).
 - **Language stacks.** HIVE packages framework rules and idioms as Claude Code
   skills. It detects `mix.exs` as Elixir and `package.json` as TypeScript. The
   verified Cursor CLI also reads `~/.claude/skills/`, though some skills may
@@ -172,23 +178,53 @@ Antigravity loads them from always-on rule files that `hive -g` refreshes.
 - **Local MCP server.** The server exposes memory, tickets, and council to every
   harness. The state remains in Markdown.
 
-## The Dashboard
+## Best with comb
 
-Every night HIVE inspects its projects. The dashboard opens with the result:
-which projects need you today, and why. The first screen shows only that result.
+HIVE is the layer for who you are and what you know.
+[comb](https://github.com/mhyrr/comb) is the layer for who is working on what.
+It runs Claude Code background sessions as a small team: each agent has one
+job, and a chief of staff starts and supervises the others. One local page
+shows what is running, what waits on you, and what finished.
 
-<img src="img/dashboard.png" alt="The HIVE dashboard: the wordmark, then in large type '9 of 14 colonies need you today', then a yard of painted hive boxes standing at different heights on a shared baseline — each labelled with a verdict (NEEDS YOU, QUEENLESS, ACTIVE, WAITING, QUIET), a one-line reason, and its ticket and memory counts" width="900">
+<img src="img/comb-now.png" alt="comb's page: the agent tree on the left; in the middle the headline 'Three things wait on you' above a queue of proposal and decision cards, each with Go, Not now and Redirect buttons; on the right a conversation with the chief of staff" width="900">
 
-Each project appears as a colony. Its height shows accumulated memory, and its
-entrance width shows ticket traffic. The plate below gives the nightly verdict
-and its reason. Painted boxes need attention. Unpainted pine boxes do not.
+comb finds HIVE on its own and uses it:
 
-Below the yard, the dashboard shows commit subjects as their authors wrote them,
-the morning briefing, five tickets per project, the
-memory store, and 30 days of briefings. Select a colony to filter the page to
-that project. `/tickets` and `/taste` have their own pages.
+- **Identity.** Every agent starts with your voice and standards, from
+  `hive identity emit`.
+- **Memory.** Agents read and write project memory through the `hive` MCP
+  server. The page's Memory tab shows it.
+- **Tickets.** Agents read and update each project's tickets. The page's
+  Tickets tab shows them across projects, and **Start** hands one to an agent.
+- **Nightly picks.** comb files HIVE's nightly ticket picks into its queue,
+  so the morning starts with proposals you can answer.
+- **Precedents.** Each queue answer (Go, Not now, Redirect) becomes a decision
+  in HIVE memory, so later agents can follow it.
 
-[DESIGN.md](DESIGN.md) records the design system.
+To add comb, install HIVE first ([Quick Start](#quick-start)), then:
+
+```sh
+git clone https://github.com/mhyrr/comb.git && cd comb
+```
+
+Follow the Install steps in comb's README. Its last step, `comb init`, finds
+HIVE and says so. comb needs macOS and Claude Code with a Claude subscription.
+Then open the page:
+
+```sh
+comb page          # http://127.0.0.1:4747
+```
+
+### HIVE's own dashboard
+
+HIVE has a dashboard of its own, and it works without comb. `hive dashboard`
+shows the nightly verdict for each project (which projects need you today, and
+why), then recent commits, the morning briefing, tickets, the memory store, and
+30 days of briefings. `/tickets` and `/taste` have their own pages. comb's page
+does not show the taste library, so use `/taste` for that.
+
+[docs/dashboard.md](docs/dashboard.md) describes it, and [DESIGN.md](DESIGN.md)
+records its design system.
 
 ## Quick Start
 
