@@ -11,6 +11,9 @@ import type { ModelCaller } from "../lib/extract";
 import { parseTranscriptContent, type LoadedTranscript, type TranscriptEvent } from "../lib/transcript";
 import { loadUsageSummary } from "../lib/pricing";
 import { projectTasteDir, readTasteUnits } from "../lib/taste-store";
+import { isolateHome } from "./isolate-home";
+
+isolateHome();
 
 // ---------------------------------------------------------------------------
 // Smart model stub — pattern-matches on the system prompt to choose what to
@@ -780,9 +783,6 @@ function recordingLoader(projects: string[]): {
 }
 
 const TASTE_STUB: StubBehavior = { taFlagAll: true, tbCandidates: TB_ONE_CANDIDATE, tcDecisions: "[]" };
-// buildConditionReport scans the machine's real sessions; give it room (TK-159).
-const SLOW = 60_000;
-
 describe("runNightly — taste cadence (every N nights)", () => {
   test("runs, skips the next night with a visible note, then catches up over both nights", async () => {
     const paths = await freshHomeWith(["alpha", "bravo"]);
@@ -817,7 +817,7 @@ describe("runNightly — taste cadence (every N nights)", () => {
       { project: "bravo", hoursWindow: 48 },
     ]);
     expect(n3.passes.TA.find((p) => p.pass === "TA.bravo")?.detail).toContain("2 days of sessions");
-  }, SLOW);
+  });
 
   test("a failed taste project leaves the track due the next night", async () => {
     const paths = await freshHomeWith(["alpha"]);
@@ -839,7 +839,7 @@ describe("runNightly — taste cadence (every N nights)", () => {
       transcriptLoader: tasteLoader({ alpha: [tasteSession("alpha")] }),
     });
     expect(n2.passes.TA.find((p) => p.pass === "TA.alpha")?.status).toBe("complete");
-  }, SLOW);
+  });
 
   test("--taste-now runs the track on a night the gate would skip", async () => {
     const paths = await freshHomeWith(["alpha"]);
@@ -852,7 +852,7 @@ describe("runNightly — taste cadence (every N nights)", () => {
       caller: makeStub(TASTE_STUB), transcriptLoader: loader,
     });
     expect(n2.passes.TA.find((p) => p.pass === "TA.alpha")?.status).toBe("complete");
-  }, SLOW);
+  });
 });
 
 describe("runNightly — resume a failed run of the same date", () => {
@@ -904,7 +904,7 @@ describe("runNightly — resume a failed run of the same date", () => {
     const t = await runNightly({ paths, date, transcriptLoader: loader, caller: third.caller });
     expect(Object.keys(third.calls).filter((k) => k !== "other")).toEqual([]);
     expect(t.passes.TA[0]?.detail).toContain("taste track already finished");
-  }, SLOW);
+  });
 
   test("after a V failure, a retry reuses B and C and re-runs V and F", async () => {
     const paths = await freshHomeWith(["alpha"]);
@@ -922,7 +922,7 @@ describe("runNightly — resume a failed run of the same date", () => {
     expect(retry.passes.C.detail).toContain("resumed");
     expect(retry.passes.V.status).toBe("complete");
     expect(retry.passes.F.status).toBe("complete");
-  }, SLOW);
+  });
 
   test("--force re-runs every pass; dry-run neither reads nor writes the manifest", async () => {
     const paths = await freshHomeWith(["alpha"]);
@@ -939,7 +939,7 @@ describe("runNightly — resume a failed run of the same date", () => {
     await seedActivity(other, "alpha", date);
     await runNightly({ paths: other, date, taste: false, dryRun: true, caller: makeStub({}) });
     expect(existsSync(join(other.memoryRunsDir, date, "resume.json"))).toBe(false);
-  }, SLOW);
+  });
 });
 
 describe("runNightly — per-pass models (nightly-config.ts)", () => {
@@ -981,7 +981,7 @@ describe("runNightly — per-pass models (nightly-config.ts)", () => {
     // priced at its own rate.
     expect(model("V").sort()).toEqual(["claude-opus-5-5", "claude-sonnet-5-5"]);
     for (const r of usage.records) expect(r.cost.modelKnown).toBe(true);
-  }, SLOW);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1045,7 +1045,7 @@ describe("runNightly — RunGuard (TK-163)", () => {
     expect(result.stopped).toBeNull();
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toContain("Pass B (alpha)");
-  }, SLOW);
+  });
 
   test("a timeout that succeeds on retry is not an error", async () => {
     const paths = await freshHomeWith(["alpha"]);
@@ -1061,7 +1061,7 @@ describe("runNightly — RunGuard (TK-163)", () => {
     expect(result.passes.B.find((p) => p.pass === "B.alpha")?.status).toBe("complete");
     expect(result.errors).toEqual([]);
     expect(result.stopped).toBeNull();
-  }, SLOW);
+  });
 
   test("on battery one timeout stops the run: 'machine on battery / asleep', in the summary and the briefing", async () => {
     const paths = await freshHomeWith(["alpha", "bravo", "charlie"]);
@@ -1088,7 +1088,7 @@ describe("runNightly — RunGuard (TK-163)", () => {
     expect(result.errors.some((e) => e.startsWith("stopped: machine on battery / asleep"))).toBe(true);
     const briefing = await Bun.file(join(paths.memoryRunsDir, date, "briefing.md")).text();
     expect(briefing).toContain("Nightly stopped: machine on battery / asleep");
-  }, SLOW);
+  });
 
   test("11-27: on battery, a night with no candidates whose brief times out names the stop", async () => {
     const paths = await freshHomeWith(["alpha"]);
@@ -1105,7 +1105,7 @@ describe("runNightly — RunGuard (TK-163)", () => {
     expect(result.passes.V.status).toBe("failed");
     expect(result.stopped?.headline).toBe("stopped: machine on battery / asleep");
     expect(result.stopped?.detail).toContain("V.brief");
-  }, SLOW);
+  });
 
   test("on AC, timeouts on two different steps stop the run: 'calls stalled'", async () => {
     const paths = await freshHomeWith(["alpha", "bravo", "charlie"]);
@@ -1118,7 +1118,7 @@ describe("runNightly — RunGuard (TK-163)", () => {
     expect(log).toEqual(["B.alpha", "B.alpha", "B.bravo"]);
     expect(result.stopped?.headline).toBe("stopped: calls stalled");
     expect(result.passes.B.find((p) => p.pass === "B.charlie")?.status).toBe("skipped");
-  }, SLOW);
+  });
 
   test("a usage limit stops the run at the first call: 'usage limit reached'", async () => {
     const paths = await freshHomeWith(["alpha", "bravo"]);
@@ -1135,7 +1135,7 @@ describe("runNightly — RunGuard (TK-163)", () => {
     expect(result.stopped?.detail).toContain("weekly limit");
     expect(result.passes.B.find((p) => p.pass === "B.bravo")?.status).toBe("skipped");
     expect(result.passes.V.status).toBe("skipped");
-  }, SLOW);
+  });
 
   test("a V shard that times out once is retried alone", async () => {
     const paths = await freshHomeWith(["alpha"]);
@@ -1162,7 +1162,7 @@ describe("runNightly — RunGuard (TK-163)", () => {
     expect(log.filter((k) => k.startsWith("VBRIEF")).length).toBe(1);
     expect(result.passes.V.status).toBe("complete");
     expect(result.stopped).toBeNull();
-  }, SLOW);
+  });
 });
 
 // ---------------------------------------------------------------------------

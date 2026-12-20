@@ -42,6 +42,8 @@ function parseFlagsAndArgs(args: string[]): { flags: Record<string, string>; pos
       flags.section = args[++i] ?? "";
     } else if (arg === "--no-superseded") {
       flags.noSuperseded = "true";
+    } else if (arg === "--include-superseded") {
+      flags.includeSuperseded = "true";
     } else {
       positional.push(arg);
     }
@@ -72,7 +74,8 @@ export function parsePruneArgs(rest: string[]): { days: number; dryRun: boolean 
   return { days, dryRun };
 }
 
-const SEARCH_USAGE = "hive memory search <query> [--top-k N] [--logs] [--tag t] [--section s]";
+const SEARCH_USAGE =
+  "hive memory search <query> [--top-k N] [--logs] [--include-superseded] [--tag t] [--section s]";
 
 /**
  * The search-only flags. Parsed here, not in parseFlagsAndArgs, because
@@ -109,11 +112,13 @@ export async function memoryCommand(args: string[]): Promise<void> {
   hive memory convention <text>            Add a convention
   hive memory decision <text>              Add a decision
   hive memory question <text>              Add an open question
-  hive memory search <query> [--top-k N] [--logs] [--tag t] [--section s]
+  hive memory search <query> [--top-k N] [--logs] [--include-superseded] [--tag t] [--section s]
                                            Search compiled knowledge. Returns the top 10
                                            matches by default; --top-k N raises the cap.
                                            --logs also searches the last 14 days of
                                            session logs (off by default).
+                                           --include-superseded also returns replaced
+                                           entries (off by default).
   hive memory index                        Rebuild the project memory index
   hive memory reflect                      Batch-write learnings from stdin (JSON)
   hive memory promote                      Promote unprocessed reflections to memory
@@ -465,7 +470,8 @@ export async function memoryCommand(args: string[]): Promise<void> {
     const { results, total } = await searchMemory(paths, projectId, query, {
       tag: flags.tag,
       section: flags.section as MemorySection | undefined,
-      includeSuperseded: flags.noSuperseded !== "true",
+      // Same default as MCP search_memory (TK-160).
+      includeSuperseded: flags.includeSuperseded === "true",
       topK,
       includeLogs,
       includeArchive: true,

@@ -529,6 +529,39 @@ describe("applyDecisions — directive guard (TK-123)", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Rejected reflections are recorded once (TK-124)
+// ---------------------------------------------------------------------------
+
+describe("applyDecisions — rejected reflections", () => {
+  test("a rejected Pass C reflection is logged and counted once (TK-124)", async () => {
+    const home = await mkdtemp(join(tmpdir(), "hive-apply-reject-c-"));
+    const paths = await ensureHiveScaffold(home);
+    const date = new Date().toISOString().slice(0, 10);
+    const runDir = join(paths.memoryRunsDir, date);
+    await mkdir(runDir, { recursive: true });
+    await writeFile(
+      join(runDir, "candidates.C.json"),
+      JSON.stringify({
+        pass: "C",
+        candidates: [{ subject: "greg", content: "Noise", tags: [], provenance: "alpha:topRanked[0]" }],
+      }),
+    );
+    await writeFile(
+      join(runDir, "decisions.json"),
+      JSON.stringify({ decisions: [{ candidate_id: "C[0]", action: "reject", reason: "low_signal" }] }),
+    );
+    await writeFile(join(runDir, "briefing.md"), `# HIVE — ${date}\n`);
+
+    const result = await applyDecisions({ paths, date });
+
+    const log = await Bun.file(join(runDir, "rejections.log")).text();
+    expect(log.trim().split("\n")).toHaveLength(1);
+    expect(result.totals.rejected).toBe(1);
+    expect(result.totals.reflectionsLanded).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Gap dedupe (TK-147)
 // ---------------------------------------------------------------------------
 

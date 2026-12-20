@@ -32,6 +32,9 @@ import {
   type ShadowNight,
 } from "../lib/verify-shadow";
 import type { ModelCaller } from "../lib/extract";
+import { isolateHome } from "./isolate-home";
+
+isolateHome();
 
 // ---------------------------------------------------------------------------
 // Fixtures
