@@ -220,8 +220,7 @@ decision, not an automated one.
 
 ### Retrieval Strengthening
 
-Two paths strengthen entries — explicit search and auto-load. Both update
-metadata, with auto-load damped to avoid drowning out genuine retrieval.
+Only an explicit search strengthens an entry.
 
 **Explicit search** — when `searchMemory()` returns an entry, its metadata
 is updated. Only returned entries are bumped, not every entry that scored
@@ -230,20 +229,23 @@ above zero. Internal probes that no person reads (dedupe checks) pass
 
 - `lastRecalled` set to today
 - `recallCount` incremented by 1
+- `searches` incremented by 1
 - `halfLife` extended by 7 days (capped at 90)
 
-**Auto-load (V1, Group 1 fix)** — when `rebuildIndex()` selects an entry
-for the session-start `_index.md`, the entry gets a damped bump:
+**The session-start index never strengthens what it shows (TK-174).** It used
+to give each displayed entry a small bump, and it ranks by strength, so a
+displayed entry stayed displayed. From October to December 2026 hive's index
+showed the same four facts every night, and kept showing them after the
+feature they describe was removed.
 
-- `lastRecalled` set to today
-- `recallCount` incremented by 0.25 (fractional)
-- `halfLife` extended by 1 day (capped at 90)
+The index now ranks by age and `searches` (`indexStrength()`). It ignores
+`recallCount`, which still holds the old bumps. Search ranking still uses
+`recallCount`. The index also leaves out a question that calls a ticket open
+when that ticket is closed; the question stays in knowledge.md and in search.
 
 The intuition: entries you actually use survive longer. An entry recalled
 7 times has a half-life of 79 days and a strength multiplier of ~4x from
-the recall count factor. Auto-loaded entries earn smaller bumps but still
-strengthen — closes the original Hippo gap where index-loaded entries went
-un-reinforced even though they were the ones earning a place in the prefix.
+the recall count factor.
 
 ### Strength Examples
 
