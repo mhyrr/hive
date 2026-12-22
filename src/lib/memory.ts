@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 
 import { ensureDirectory, type HivePaths } from "./paths";
+import { readTicket } from "./ticket";
 import { toIsoTimestamp, toDateLabel, now } from "./time";
 
 // ---------------------------------------------------------------------------
@@ -59,6 +60,10 @@ export type EntryMeta = {
   lastRecalled: string | null;
   recallCount: number;
   halfLife: number;
+  /** Real searches that returned this entry, counted since TK-174. Ranks the
+   * session-start index. `recallCount` can't: it still holds the bumps that
+   * index rebuilds used to add. */
+  searches?: number;
 };
 
 export type MetaSidecar = {
@@ -103,14 +108,12 @@ const INDEX_ENTRY_MAX_CHARS = 400;
 const INDEX_CAPS = {
   decisions: 5,
   questions: 10,
-  activity: 10,
   facts: 15,
   conventions: 10,
 } as const;
 const INDEX_SECTION_TOKEN_BUDGETS = {
-  decisions: 330,
+  decisions: 660,
   questions: 330,
-  activity: 330,
   facts: 550,
   conventions: 330,
 } as const;
@@ -125,8 +128,6 @@ const BM25_B = 0.75;
 // Decay parameters
 const KNOWLEDGE_HALF_LIFE = 30; // days
 const RETRIEVAL_BOOST = 7; // days added per searchMemory recall
-const AUTOLOAD_BOOST = 1; // days added per index auto-load (damped)
-const AUTOLOAD_RECALL_INCREMENT = 0.25; // fractional recall bump for auto-load
 const MAX_HALF_LIFE = 90; // cap
 
 // ---------------------------------------------------------------------------
@@ -293,19 +294,8 @@ export function bumpRecall(meta: EntryMeta): EntryMeta {
     ...meta,
     lastRecalled: toDateLabel(),
     recallCount: meta.recallCount + 1,
+    searches: (meta.searches ?? 0) + 1,
     halfLife: Math.min(meta.halfLife + RETRIEVAL_BOOST, MAX_HALF_LIFE),
-  };
-}
-
-// Damped variant for auto-load (index rebuild) — entries earning a slot in the
-// session-start index strengthen, but more gently than explicit search recalls.
-// recallCount becomes fractional; entryStrength's log2 multiplier handles it.
-export function bumpRecallDamped(meta: EntryMeta): EntryMeta {
-  return {
-    ...meta,
-    lastRecalled: toDateLabel(),
-    recallCount: meta.recallCount + AUTOLOAD_RECALL_INCREMENT,
-    halfLife: Math.min(meta.halfLife + AUTOLOAD_BOOST, MAX_HALF_LIFE),
   };
 }
 
@@ -324,6 +314,19 @@ export function entryStrength(meta: EntryMeta | undefined): number {
   const age = daysBetween(meta.createdAt, toDateLabel());
   const decayFactor = Math.pow(0.5, age / meta.halfLife);
   return decayFactor * (1 + Math.log2(meta.recallCount + 1));
+}
+
+/** Strength for the session-start index: age and real searches only. Being
+ * shown must not raise it, or whatever is on the page stays on the page. An
+ * entry with no metadata has no known age, so it ranks last. */
+export function indexStrength(meta: EntryMeta | undefined): number {
+  if (!meta) return 0;
+  const searches = meta.searches ?? 0;
+  return entryStrength({
+    ...meta,
+    recallCount: searches,
+    halfLife: Math.min(KNOWLEDGE_HALF_LIFE + RETRIEVAL_BOOST * searches, MAX_HALF_LIFE),
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1394,18 +1397,37 @@ export async function canonEntriesCreatedBetween(
   return out;
 }
 
+/** "TK-157 open", "TK-033 (open, P1)", "TK-145 filed": the text says the ticket is unresolved. */
+const TICKET_CLAIMED_OPEN = /\b(TK-\d+)\s*(?:\(?\s*(?:still\s+)?open|filed)\b/gi;
+
+/** True when a question calls a ticket open and every ticket it says that about
+ * has closed. The question stays in knowledge.md and in search. */
+async function claimsClosedTicketIsOpen(
+  paths: HivePaths,
+  projectId: string,
+  text: string,
+): Promise<boolean> {
+  const ids = [...text.matchAll(TICKET_CLAIMED_OPEN)].map((m) => m[1]!.toUpperCase());
+  if (ids.length === 0) return false;
+  const tickets = await Promise.all(ids.map((id) => readTicket(paths, projectId, id)));
+  return tickets.every((t) => t?.status === "closed");
+}
+
 export async function rebuildIndex(
   paths: HivePaths,
   projectId: string,
 ): Promise<string> {
   const snapshot = await readProjectMemorySnapshot(paths, projectId);
-  const recentLog = await readLog(paths, projectId, 7);
   const meta = await readMeta(paths, projectId);
 
   const activeFacts = snapshot.facts.filter((f) => !f.superseded);
   const activeConventions = snapshot.conventions.filter((c) => !c.superseded);
   const activeDecisions = snapshot.decisions.filter((d) => !d.superseded);
   const openQuestions = snapshot.questions.filter((q) => !q.superseded);
+  const staleQuestions = new Set<MemoryEntry>();
+  for (const q of openQuestions) {
+    if (await claimsClosedTicketIsOpen(paths, projectId, q.text)) staleQuestions.add(q);
+  }
 
   // Sort entries by strength descending, cap by count then token budget.
   // Budgets are measured on the rendered line (text + tags + prefixes) so
@@ -1420,8 +1442,8 @@ export async function rebuildIndex(
   };
   const sortByStrength = <T extends MemoryEntry>(entries: T[]): T[] => {
     return [...entries].sort((a, b) => {
-      const sa = entryStrength(meta.entries[entryHash(a.text)]);
-      const sb = entryStrength(meta.entries[entryHash(b.text)]);
+      const sa = indexStrength(meta.entries[entryHash(a.text)]);
+      const sb = indexStrength(meta.entries[entryHash(b.text)]);
       return sb - sa;
     });
   };
@@ -1445,19 +1467,15 @@ export async function rebuildIndex(
     `- ${truncateForIndex(e.text)}${formatTags(e.tags)}`;
   const renderDecision = (d: ProjectDecision): string =>
     `- [${d.ts}] ${truncateForIndex(d.text)}${formatTags(d.tags)}`;
-  const renderLog = (e: LogEntry): string =>
-    `- ${e.time} | ${e.type} | ${truncateForIndex(e.text)}`;
 
   const rankedFacts = sortByStrength(activeFacts);
   const rankedConventions = sortByStrength(activeConventions);
   // `[gap]` questions are the pipeline reporting on itself — they live in
   // runs/{DATE}/gaps.md and knowledge.md, not in session-start context.
   const rankedQuestions = sortByStrength(
-    openQuestions.filter((q) => !q.tags.includes("gap")),
+    openQuestions.filter((q) => !q.tags.includes("gap") && !staleQuestions.has(q)),
   );
 
-  // Compute the slices that will land in the index up front so we can both
-  // render them and bump their recall metadata (auto-load strengthening).
   const displayFacts = budgetSlice(
     rankedFacts, INDEX_CAPS.facts, INDEX_SECTION_TOKEN_BUDGETS.facts, renderEntry,
   );
@@ -1468,16 +1486,13 @@ export async function rebuildIndex(
     rankedQuestions, INDEX_CAPS.questions, INDEX_SECTION_TOKEN_BUDGETS.questions, renderEntry,
   );
 
-  // Decisions keep the most recent under budget; log entries arrive newest-first.
+  // Decisions keep the most recent under budget.
   const recentDecisions = budgetSlice(
     [...activeDecisions].reverse(),
     INDEX_CAPS.decisions,
     INDEX_SECTION_TOKEN_BUDGETS.decisions,
     renderDecision,
   ).reverse();
-  const recentLogEntries = budgetSlice(
-    recentLog, INDEX_CAPS.activity, INDEX_SECTION_TOKEN_BUDGETS.activity, renderLog,
-  );
 
   const lines: string[] = [
     `# Index: ${projectId}`,
@@ -1514,15 +1529,6 @@ export async function rebuildIndex(
     lines.push(``);
   }
 
-  // Recent log activity
-  if (recentLogEntries.length > 0) {
-    lines.push(`## Recent Activity`);
-    for (const e of recentLogEntries) {
-      lines.push(renderLog(e));
-    }
-    lines.push(``);
-  }
-
   // Key facts — strength-ranked, count-capped, token-budgeted
   if (rankedFacts.length > 0) {
     lines.push(`## Key Facts`);
@@ -1550,29 +1556,6 @@ export async function rebuildIndex(
   const output = lines.join("\n");
   const iPath = indexPath(paths, projectId);
   await Bun.write(iPath, output);
-
-  // Auto-load strengthening — entries that earned a slot in the index get a
-  // damped recall bump. Closes the gap where searchMemory was the only path
-  // that strengthened entries (Hippo retrieval-strengthening principle).
-  const indexedEntries: Array<{ text: string }> = [
-    ...displayFacts,
-    ...displayConventions,
-    ...displayQuestions,
-    ...recentDecisions,
-  ];
-  if (indexedEntries.length > 0) {
-    let changed = false;
-    for (const entry of indexedEntries) {
-      const hash = entryHash(entry.text);
-      if (meta.entries[hash]) {
-        meta.entries[hash] = bumpRecallDamped(meta.entries[hash]!);
-        changed = true;
-      }
-    }
-    if (changed) {
-      await writeMeta(paths, projectId, meta);
-    }
-  }
 
   return output;
 }
@@ -1774,8 +1757,7 @@ export async function searchMemory(
   // Retrieval strengthening — bump ONLY what was returned. Bumping every entry
   // that scored above zero (the prior behavior) strengthened up to 162 entries
   // on a single search, which flattens the decay signal it is meant to sharpen:
-  // if everything gets recalled, nothing ever ranks lower. Mirrors the same fix
-  // made for the auto-loaded index in TK-133.
+  // if everything gets recalled, nothing ever ranks lower.
   if (!options.noBump) {
     let changed = false;
     for (const r of kept) {

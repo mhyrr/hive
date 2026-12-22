@@ -30,6 +30,7 @@ import {
   type MetaSidecar,
 } from "../lib/memory";
 import { ensureHiveScaffold, type HivePaths } from "../lib/paths";
+import { createTicket, updateTicket } from "../lib/ticket";
 
 // ---------------------------------------------------------------------------
 // validateMemoryEntry
@@ -532,40 +533,60 @@ describe("rebuildIndex", () => {
     expect(content).toContain("# Index: test-project");
   });
 
-  test("auto-load strengthening — bumps damped recall for indexed facts", async () => {
-    await appendProjectMemory(paths, "test-project", "fact", "auto-load fact one");
-    await appendProjectMemory(paths, "test-project", "convention", "auto-load convention one");
-    await appendProjectMemory(paths, "test-project", "decision", "auto-load decision one");
-    await appendProjectMemory(paths, "test-project", "question", "auto-load question one");
-
-    await rebuildIndex(paths, "test-project");
-
-    const meta: MetaSidecar = await Bun.file(metaPath(paths, "test-project")).json();
-    const factHash = entryHash("auto-load fact one");
-    const convHash = entryHash("auto-load convention one");
-    const decisionHash = entryHash("auto-load decision one");
-    const questionHash = entryHash("auto-load question one");
-
-    expect(meta.entries[factHash]?.recallCount).toBe(0.25);
-    expect(meta.entries[factHash]?.halfLife).toBe(31);
-    expect(meta.entries[convHash]?.recallCount).toBe(0.25);
-    expect(meta.entries[decisionHash]?.recallCount).toBe(0.25);
-    expect(meta.entries[questionHash]?.recallCount).toBe(0.25);
+  test("showing an entry does not strengthen it: rebuilds leave metadata and output alone", async () => {
+    for (const section of ["fact", "convention", "decision", "question"] as const) {
+      await appendProjectMemory(paths, "test-project", section, `shown ${section}`);
+    }
+    const before = await Bun.file(metaPath(paths, "test-project")).text();
+    const first = await rebuildIndex(paths, "test-project");
+    const second = await rebuildIndex(paths, "test-project");
+    expect(second).toBe(first);
+    expect(await Bun.file(metaPath(paths, "test-project")).text()).toBe(before);
   });
 
-  test("auto-load bumps accumulate across multiple rebuilds", async () => {
-    await appendProjectMemory(paths, "test-project", "fact", "persistent fact");
+  test("a new fact gets onto a page full of old, much-shown facts", async () => {
+    for (let i = 1; i <= 15; i++) {
+      await appendProjectMemory(paths, "test-project", "fact", `old fact ${i}`);
+    }
+    const file = Bun.file(metaPath(paths, "test-project"));
+    const meta: MetaSidecar = await file.json();
+    const createdAt = new Date(Date.now() - 130 * 86_400_000).toISOString().slice(0, 10);
+    for (const hash of Object.keys(meta.entries)) {
+      meta.entries[hash] = { createdAt, lastRecalled: createdAt, recallCount: 60, halfLife: 90 };
+    }
+    await Bun.write(metaPath(paths, "test-project"), JSON.stringify(meta));
+    await appendProjectMemory(paths, "test-project", "fact", "learned today");
+    expect(await rebuildIndex(paths, "test-project")).toContain("learned today");
+  });
 
-    await rebuildIndex(paths, "test-project");
-    await rebuildIndex(paths, "test-project");
-    await rebuildIndex(paths, "test-project");
-    await rebuildIndex(paths, "test-project");
+  test("leaves out a question that calls a closed ticket open, and keeps the rest", async () => {
+    const make = (title: string) => createTicket(paths, "test-project", { title });
+    const closed = await make("done");
+    const open = await make("not done");
+    await updateTicket(paths, "test-project", closed.id, { status: "closed" });
+    const add = (q: string) => appendProjectMemory(paths, "test-project", "question", q);
+    await add(`${closed.id} open: stale claim`);
+    await add(`${closed.id} filed: stale filing`);
+    await add(`${open.id} (open, P1): live claim`);
+    await add(`Left over from ${closed.id}: a real question`);
+    await add("TK-999 open: no such ticket");
 
-    const meta: MetaSidecar = await Bun.file(metaPath(paths, "test-project")).json();
-    const hash = entryHash("persistent fact");
-    // 4 damped bumps: recallCount 0 + 0.25*4 = 1.0, halfLife 30 + 1*4 = 34
-    expect(meta.entries[hash]?.recallCount).toBeCloseTo(1.0, 5);
-    expect(meta.entries[hash]?.halfLife).toBe(34);
+    const output = await rebuildIndex(paths, "test-project");
+    expect(output).not.toContain("stale claim");
+    expect(output).not.toContain("stale filing");
+    expect(output).toContain("live claim");
+    expect(output).toContain("a real question");
+    expect(output).toContain("no such ticket");
+    // Hidden from the page, still in memory.
+    expect(await Bun.file(knowledgePath(paths, "test-project")).text()).toContain("stale claim");
+  });
+
+  test("has no Recent Activity section, even with a session log", async () => {
+    await appendProjectMemory(paths, "test-project", "fact", "a fact");
+    await appendToLog(paths, "test-project", [{ type: "fact", content: "logged thing" }]);
+    const output = await rebuildIndex(paths, "test-project");
+    expect(output).not.toContain("Recent Activity");
+    expect(output).not.toContain("logged thing");
   });
 
   test("omits the Tags section", async () => {
@@ -582,9 +603,6 @@ describe("rebuildIndex", () => {
     expect(output).toContain("a real open question");
     expect(output).not.toContain("pipeline gap self-report");
 
-    // Excluded entries earn no auto-load strengthening
-    const meta: MetaSidecar = await Bun.file(metaPath(paths, "test-project")).json();
-    expect(meta.entries[entryHash("pipeline gap self-report")]?.recallCount).toBe(0);
   });
 
   test("truncates long entries with a search_memory pointer", async () => {
