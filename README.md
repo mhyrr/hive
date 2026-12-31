@@ -49,8 +49,8 @@ nightly verifier decides which candidates enter canon. See
 Three projects shaped the memory system:
 
 - [Hippo](https://github.com/kitfunso/hippo-memory) inspired memory decay and
-  retrieval strengthening. Entries grow stronger when agents use them and fade
-  when they do not. Biological memory dynamics without SQLite.
+  retrieval strengthening. In the session-start index, entries grow stronger
+  when agents search for them and fade when they do not. Biological memory dynamics without SQLite.
 - [ClawMem](https://github.com/yoloshii/ClawMem) inspired BM25 ranked search.
   HIVE needs no embeddings at this scale.
 - [claude-mem](https://github.com/thedotmack/claude-mem) inspired progressive

@@ -485,6 +485,37 @@ describe("searchMemory", () => {
     expect(bumped.length).toBe(SEARCH_TOP_K);
   });
 
+  test("an often-returned entry does not outrank a better match (TK-177)", async () => {
+    await appendProjectMemory(paths, "test-project", "fact", "Invoices export nightly, and refunds are listed too", ["billing"]);
+    await appendProjectMemory(paths, "test-project", "fact", "Refunds need a manager to approve the refunds request", ["billing"]);
+    const meta = await readMeta(paths, "test-project");
+    const popular = entryHash("Invoices export nightly, and refunds are listed too");
+    meta.entries[popular] = { ...meta.entries[popular]!, recallCount: 117, halfLife: 90 };
+    await Bun.write(join(paths.memoryProjectsDir, "test-project", "_meta.json"), JSON.stringify(meta));
+
+    const { results } = await searchMemory(paths, "test-project", "approve refunds", { noBump: true });
+    expect(results[0]!.entry).toContain("manager");
+    const again = await searchMemory(paths, "test-project", "refunds", { noBump: true });
+    expect(again.results[0]!.entry).toContain("manager");
+  });
+
+  test("filler words in a question do not decide the ranking (TK-177)", async () => {
+    await appendProjectMemory(paths, "test-project", "fact", "What does each of these do and how does it work: see the wiki", ["misc"]);
+    await appendProjectMemory(paths, "test-project", "fact", "Pricing: Light 29, Pro 59", ["billing"]);
+    for (let i = 0; i < 10; i++) {
+      await appendProjectMemory(paths, "test-project", "fact", `Pricing note number ${i}`, ["billing"]);
+    }
+    const { results } = await searchMemory(paths, "test-project", "what does each of the Pro pricing plans do", { noBump: true });
+    expect(results[0]!.entry).toContain("Pro 59");
+    expect(results.some((r) => r.entry.includes("wiki"))).toBe(false);
+  });
+
+  test("a query of only filler words still searches", async () => {
+    await appendProjectMemory(paths, "test-project", "fact", "The who and the why of the project", ["misc"]);
+    const { results } = await searchMemory(paths, "test-project", "who and why", { noBump: true });
+    expect(results.length).toBe(1);
+  });
+
   test("a dedupe probe does not strengthen anything", async () => {
     await appendProjectMemory(paths, "test-project", "fact", "Auth uses JWT tokens", ["auth"]);
     await searchMemory(paths, "test-project", "auth tokens", { noBump: true });

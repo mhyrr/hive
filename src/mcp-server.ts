@@ -315,7 +315,7 @@ server.registerTool("reflect_session", {
 server.registerTool("search_memory", {
   description:
     "Search compiled project knowledge — facts, conventions, decisions, questions — " +
-    "ranked by BM25 × entry strength. Returns the top_k best matches (default 10), not " +
+    "ranked by BM25, newer entries first when matches are close. Returns the top_k best matches (default 10), not " +
     "everything that matched, and bumps recall strength on what it returns. The " +
     "session-start index is a truncated summary of this store; search when the index is " +
     "not enough. For a specific question, prefer this over read_hive_memory's full dump. " +
