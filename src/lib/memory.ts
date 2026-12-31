@@ -129,6 +129,8 @@ const BM25_B = 0.75;
 const KNOWLEDGE_HALF_LIFE = 30; // days
 const RETRIEVAL_BOOST = 7; // days added per searchMemory recall
 const MAX_HALF_LIFE = 90; // cap
+const AGE_FLOOR = 0.6; // the least an old entry's search score is multiplied by
+const SEARCH_AGE_HALF_LIFE = 90; // days for the rest of that multiplier to halve
 
 // ---------------------------------------------------------------------------
 // Tokenization
@@ -209,8 +211,30 @@ export function buildCorpus(documents: string[]): BM25Corpus {
   };
 }
 
+/**
+ * Words that say how a question is asked, not what it is about. Entries are
+ * notes, so "what" and "does" are rare in them, and BM25 reads rare as
+ * important (TK-177).
+ */
+const FILLER_WORDS = new Set(
+  (
+    "a an the this that these those there here it its they them their he she his her we us our you your i me my " +
+    "is are was were be been being am do does did done doing have has had having can could should would will shall may might must " +
+    "what which who whom whose when where why how if then than so as of to in on at by for from with about into out up down over " +
+    "and or but not no nor any some all each every both either " +
+    "get gets got let s t don didn doesn isn aren wasn weren won couldn shouldn wouldn ll ve re d m"
+  ).split(" "),
+);
+
+/** Query terms without filler. A query that is all filler keeps its words. */
+export function queryTermsOf(query: string): string[] {
+  const words = query.toLowerCase().replace(/[^\w\s-]/g, " ").split(/\s+/).filter(Boolean);
+  const content = words.filter((w) => !FILLER_WORDS.has(w));
+  return tokenize((content.length > 0 ? content : words).join(" "));
+}
+
 export function bm25Score(query: string, document: string, corpus: BM25Corpus): number {
-  const queryTerms = tokenize(query);
+  const queryTerms = queryTermsOf(query);
   const docTokens = tokenize(document);
   if (queryTerms.length === 0 || docTokens.length === 0) return 0;
 
@@ -314,6 +338,21 @@ export function entryStrength(meta: EntryMeta | undefined): number {
   const age = daysBetween(meta.createdAt, toDateLabel());
   const decayFactor = Math.pow(0.5, age / meta.halfLife);
   return decayFactor * (1 + Math.log2(meta.recallCount + 1));
+}
+
+/**
+ * Weight for a search hit: age only, and never below AGE_FLOOR (TK-177).
+ *
+ * Search used entryStrength, which grows with recallCount. A search bumps every
+ * entry it returns, right or wrong, so the entries returned most often scored
+ * up to 8x a new entry and kept coming back for unrelated questions. Relevance
+ * has to decide; age only settles near-ties, because an old fact can still be
+ * the answer.
+ */
+export function searchStrength(meta: EntryMeta | undefined): number {
+  if (!meta) return 1.0;
+  const age = daysBetween(meta.createdAt, toDateLabel());
+  return AGE_FLOOR + (1 - AGE_FLOOR) * Math.pow(0.5, age / SEARCH_AGE_HALF_LIFE);
 }
 
 /** Strength for the session-start index: age and real searches only. Being
@@ -1692,7 +1731,7 @@ export async function searchMemory(
     const score = bm25Score(query, item.text, corpus);
     if (score > 0) {
       const hash = entryHash(item.entry.text);
-      const strength = entryStrength(meta.entries[hash]);
+      const strength = searchStrength(meta.entries[hash]);
 
       results.push({
         source: "knowledge",

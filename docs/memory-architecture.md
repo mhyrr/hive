@@ -214,8 +214,8 @@ strength = decayFactor * (1 + log2(recallCount + 1))
 | Log | 7 days (implicit) | none | none |
 
 **Decay affects ranking only, never deletes.** Knowledge.md is
-human-readable and git-tracked. Low-strength entries rank lower in
-search but remain in the file indefinitely. Pruning is a human
+human-readable and git-tracked. Low-strength entries leave the
+session-start index but remain in the file indefinitely. Pruning is a human
 decision, not an automated one.
 
 ### Retrieval Strengthening
@@ -239,13 +239,20 @@ showed the same four facts every night, and kept showing them after the
 feature they describe was removed.
 
 The index now ranks by age and `searches` (`indexStrength()`). It ignores
-`recallCount`, which still holds the old bumps. Search ranking still uses
-`recallCount`. The index also leaves out a question that calls a ticket open
+`recallCount`, which still holds the old bumps. The index also leaves out a question that calls a ticket open
 when that ticket is closed; the question stays in knowledge.md and in search.
 
 The intuition: entries you actually use survive longer. An entry recalled
 7 times has a half-life of 79 days and a strength multiplier of ~4x from
 the recall count factor.
+
+**Search ranks by relevance, and age settles near-ties (TK-177).** It used to
+multiply the BM25 score by strength, so an entry returned often scored up to
+8 times a new one and kept coming back for unrelated questions. It now uses
+`searchStrength()`: 1.0 for a new entry, falling to a floor of 0.6 with age,
+with no part from recalls. Search also drops filler words ("what", "does",
+"each") from the query. `scripts/search-eval.ts` measures the rank of known
+answers; run it before and after any ranking change.
 
 ### Strength Examples
 
