@@ -36,6 +36,7 @@ export interface CanonicalIdentityOpts {
   includeProjectMemory: boolean;
   /** Target harness — affects stack-hint wording (Codex has no Skill tool). Default "claude". */
   harness?: Harness;
+  role?: "maya" | "agent";
   /**
    * Insert the swappable persona register after IDENTITY. Interactive sessions
    * only — non-interactive callers leave this false so their
@@ -72,6 +73,7 @@ export async function collectIdentityComponents(
 
   // 1. Soul stack
   for (const file of IDENTITY_FILES) {
+    if (opts.role === "agent" && file === "IDENTITY.md") continue;
     const filePath = join(paths.home, file);
     if (existsSync(filePath)) {
       const content = await Bun.file(filePath).text();
@@ -173,6 +175,7 @@ async function buildCanonicalIdentity(opts: CanonicalIdentityOpts): Promise<stri
 
 export async function assembleIdentity(opts?: {
   harness?: Harness;
+  role?: "maya" | "agent";
   includePersona?: boolean;
   persona?: string | null;
 }): Promise<string> {
@@ -180,6 +183,7 @@ export async function assembleIdentity(opts?: {
     projectId: resolveProjectFromCwd(),
     includeProjectMemory: true,
     harness: opts?.harness,
+    role: opts?.role,
     includePersona: opts?.includePersona,
     persona: opts?.persona,
   });

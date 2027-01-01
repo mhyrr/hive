@@ -16,11 +16,12 @@ const VALID_HARNESSES: ReadonlySet<Harness> = new Set(["claude", "codex", "pi", 
 
 export async function identityCommand(args: string[]): Promise<void> {
   const usage = `Usage:
-  hive identity emit [--harness claude|codex|pi|cursor] [--persona <name>]
+  hive identity emit [--role maya|agent] [--harness claude|codex|pi|cursor] [--persona <name>]
       Print the canonical identity prefix to stdout. Used by the SessionStart
       hook so every interactive harness shares one source
       of truth. --harness only affects stack-hint wording (Codex has no Skill
       tool, so it gets a direct "read the file" variant). Defaults to claude.
+      --role agent omits Maya’s IDENTITY.md for agents with their own charter.
       --persona selects the swappable register from ~/.hive/personas/<name>.md
       (falls back to HIVE_PERSONA env, then dry). emit is an interactive
       path, so it always includes the persona slot.
@@ -51,12 +52,17 @@ export async function identityCommand(args: string[]): Promise<void> {
     throw new UsageError(`Unknown subcommand: ${subcommand}\n\n${usage}`);
   }
 
+  let role: "maya" | "agent" = "maya";
   let harness: Harness | undefined;
   let persona: string | undefined;
   const rest = args.slice(1);
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]!;
-    if (arg === "--harness" && rest[i + 1]) {
+    if (arg === "--role") {
+      const value = rest[++i];
+      if (value !== "maya" && value !== "agent") throw new UsageError("--role requires maya or agent.");
+      role = value;
+    } else if (arg === "--harness" && rest[i + 1]) {
       const value = rest[++i]!;
       if (!VALID_HARNESSES.has(value as Harness)) {
         throw new UsageError(`Unknown harness '${value}'. Valid: claude, codex, pi, cursor.`);
@@ -71,7 +77,7 @@ export async function identityCommand(args: string[]): Promise<void> {
     }
   }
 
-  const content = await assembleIdentity({ harness, includePersona: true, persona });
+  const content = await assembleIdentity({ role, harness, includePersona: true, persona });
   process.stdout.write(content);
 }
 

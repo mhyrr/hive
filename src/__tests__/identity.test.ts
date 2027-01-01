@@ -144,6 +144,21 @@ describe("assembleIdentity", () => {
     expect(cursor).toBe(claude);
   });
 
+  test("task agents receive the same prompt except for Maya's file", () => {
+    const emit = (...args: string[]) => spawnSync(
+      "bun", [join(import.meta.dir, "../../src/cli.ts"), "identity", "emit", ...args],
+      { cwd: tempCwd, env: { ...process.env, HIVE_HOME: tempHive }, encoding: "utf-8" },
+    );
+    const maya = emit();
+    const agent = emit("--role", "agent");
+    expect(maya.status).toBe(0);
+    expect(agent.status).toBe(0);
+    expect(maya.stdout).toContain("TestMaya");
+    expect(agent.stdout).not.toContain("TestMaya");
+    expect(agent.stdout).toBe(maya.stdout.replace("# identity-marker\n- Name: TestMaya\n\n---\n\n", ""));
+    expect(emit("--role", "unknown").status).not.toBe(0);
+  });
+
   test("identity emit accepts --harness cursor", () => {
     const repoRoot = join(import.meta.dir, "..", "..");
     const result = spawnSync(
